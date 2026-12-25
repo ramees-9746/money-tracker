@@ -1,6 +1,6 @@
 // Makes the app open without internet.
 // After changing any file, raise this number, or phones keep the old version.
-const CACHE = 'my-money-v4';
+const CACHE = 'my-money-v5';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'charts.js', 'manifest.webmanifest',
   'icon-180.png', 'icon-192.png', 'icon-512.png'];
 const DEV = location.hostname === 'localhost'; // on my PC, always show the newest files

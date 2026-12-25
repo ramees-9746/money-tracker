@@ -144,6 +144,16 @@ test('limit, own categories and return dates survive a backup, bad ones are igno
   const n = L.readBackup(JSON.stringify({ ...s, limit: -4, cats: { expense: 'x', income: [3, ' A ', 'A'] } }));
   assert.equal(n.limit, null); assert.deepEqual(n.cats, { expense: [], income: ['A'] });
 });
+test('an old loan counts for the person but not for my balance', () => {
+  const s = { ...st([e('lent', 2000, '2026-11-01', { old: true }), e('borrowed', 300, '2026-11-01', { old: true }), e('gotback', 500, '2026-12-02')], 10000), openingSet: true };
+  assert.equal(L.balance(s), 10500_000);
+  assert.equal(L.people(s)[0].owes, 1200_000);
+  assert.equal(L.totals(s.entries, '2026-11-01', '2026-12-31').lent, 0);
+  assert.deepEqual(L.readBackup(JSON.stringify(s)), s);
+  assert.match(L.toCSV(s), /Lent \(old loan\),,Arun,,-2000/);
+  const bad = L.readBackup(JSON.stringify({ ...s, entries: [e('gotback', 5, '2026-12-02', { old: true })] }));
+  assert.equal(bad.entries[0].old, undefined);
+});
 test('csv is safe to open in Excel', () => {
   const csv = L.toCSV(st([e('expense', 5, '2026-01-01', { note: '=1+1, "x"' })]));
   assert.match(csv, /2026-01-01,Expense,Food,,"'=1\+1, ""x""",-5$/);

@@ -94,7 +94,9 @@ export function axisFormat(maxUnits, cur) {
 }
 
 // ---------- totals ----------
-export const cashEffect = (e) => TYPES[e.type].cash * e.amount;
+// An old loan (old: true) happened before the starting amount was counted, so it never changes my balance.
+export const canBeOld = (type) => type === 'lent' || type === 'borrowed';
+export const cashEffect = (e) => (e.old ? 0 : TYPES[e.type].cash * e.amount);
 export const inRange = (e, from, to) => e.date >= from && e.date <= to;
 
 export const balance = (state, upTo = '9999-12-31') =>
@@ -102,7 +104,7 @@ export const balance = (state, upTo = '9999-12-31') =>
 
 export function totals(entries, from, to) {
   const t = Object.fromEntries(Object.keys(TYPES).map((k) => [k, 0]));
-  for (const e of entries) if (inRange(e, from, to)) t[e.type] += e.amount;
+  for (const e of entries) if (inRange(e, from, to) && !e.old) t[e.type] += e.amount;
   return t;
 }
 
@@ -291,7 +293,7 @@ export function readBackup(text) {
     ids.add(id);
     return {
       id, type: e.type, amount: e.amount, date: e.date, created: Number(e.created) || i, note: str(e.note),
-      ...(needsPerson(e.type) ? { personId: e.personId } : { category: e.category, ...(str(e.rule) && { rule: e.rule }) }),
+      ...(needsPerson(e.type) ? { personId: e.personId, ...(e.old === true && canBeOld(e.type) && { old: true }) } : { category: e.category, ...(str(e.rule) && { rule: e.rule }) }),
     };
   });
   return { ...newState(), currency: d.currency, opening: d.opening, openingSet: d.openingSet !== false, people, rules, entries,
@@ -306,7 +308,7 @@ export function toCSV(state, from = '0000-01-01', to = '9999-12-31') {
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const rows = newestFirst(state.entries).filter((e) => inRange(e, from, to)).reverse()
-    .map((e) => [e.date, TYPES[e.type].label, e.category, needsPerson(e.type) ? personName(state, e.personId) : '', e.note].map(cell)
-      .concat(String(cashEffect(e) / UNIT)).join(','));
+    .map((e) => [e.date, TYPES[e.type].label + (e.old ? ' (old loan)' : ''), e.category, needsPerson(e.type) ? personName(state, e.personId) : '', e.note].map(cell)
+      .concat(String(TYPES[e.type].cash * e.amount / UNIT)).join(','));
   return '\ufeff' + ['Date,Type,Category,Person,Note,Amount (' + state.currency + ')', ...rows].join('\r\n');
 }

@@ -32,6 +32,7 @@ added, with their correct dates, the next time you open it.
 - Home > **Does this match?** compares the app with your real money and records the difference.
 - Settings > **Spending limit** shows on Home how much is left for the month.
 - Lent and borrowed entries can have a **Return by** date. Home shows it from 3 days before.
+- **Old loan** switch: for loans from before you started the app. The person owes you, but your balance does not change.
 - Tap **+ New** beside the categories to make your own.
 
 ## Savings

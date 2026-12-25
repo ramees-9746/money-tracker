@@ -139,6 +139,8 @@ function entryForm({ entry, type = 'expense', personId = null, rule } = {}) {
   const date = h('input', { type: 'date', value: d.date, max: today() });
   const note = h('input', { value: d.note, maxlength: 200, autocomplete: 'off', placeholder: 'Optional' });
   const due = h('input', { type: 'date', oninput: () => { d.dueTouched = true; } });
+  const old = h('input', { type: 'checkbox', role: 'switch', checked: d.old === true });
+  const oldBox = h('label', { class: 'switch' }, h('span', {}, 'Old loan', h('small', {}, 'From before this app. Balance stays the same.')), old);
   const dueBox = h('label', { class: 'field' }, 'Return by (optional)', due);
   const cats = h('div', { class: 'chips', role: 'group', 'aria-label': 'Category' });
   const names = h('div', { class: 'chips', role: 'group', 'aria-label': 'People' });
@@ -179,6 +181,7 @@ function entryForm({ entry, type = 'expense', personId = null, rule } = {}) {
     result.hidden = !(loan && name && v);
     if (!result.hidden) result.textContent = 'After this: ' + owesText(name, before + L.TYPES[d.type].owed * v) + '.';
     dueBox.hidden = !loan || settle;
+    oldBox.hidden = !L.canBeOld(d.type);
     if (!d.dueTouched) due.value = (before || entry ? chosen?.due : null) ?? '';
     const rest = settle ? before * -L.TYPES[d.type].owed : 0;
     full.hidden = !(rest > 0) || v === rest;
@@ -208,7 +211,7 @@ function entryForm({ entry, type = 'expense', personId = null, rule } = {}) {
     if (loan && !settle) folk = folk.map((p) => (p.id === loanTo ? { ...p, due: L.isDate(due.value) ? due.value : null } : p));
     const saved = {
       id: entry?.id ?? (rule ? d.id : crypto.randomUUID()), created: entry?.created ?? Date.now(), type: d.type, amount: v, date: date.value,
-      note: note.value.trim(), ...(loan ? { personId: loanTo } : { category: d.category, ...(d.rule && { rule: d.rule }) }),
+      note: note.value.trim(), ...(loan ? { personId: loanTo, ...(L.canBeOld(d.type) && old.checked && { old: true }) } : { category: d.category, ...(d.rule && { rule: d.rule }) }),
     };
     // Read the latest list, in case another open tab changed it.
     const list = entry ? state.entries.map((e) => (e.id === entry.id ? saved : e)) : [...state.entries.filter((e) => e.id !== saved.id), saved];
@@ -226,7 +229,7 @@ function entryForm({ entry, type = 'expense', personId = null, rule } = {}) {
     h('div', { class: 'top' }, h('h1', {}, title), iconBtn('close', 'Close', () => dlg.close())),
     !settle && !rule && seg,
     h('div', { class: 'amount' }, h('span', {}, sym), amount), h('div', { class: 'chips' }, full),
-    catBox, personBox, dueBox, result,
+    catBox, personBox, oldBox, dueBox, result,
     h('div', { class: 'row' }, h('label', { class: 'field' }, 'Date', date), h('label', { class: 'field' }, 'Note', note)),
     error,
     h('div', { class: 'row' }, entry && btn('Delete', remove, 'bad'), h('button', { class: 'btn main', type: 'submit' }, 'Save'))), title);
@@ -387,11 +390,11 @@ function payments() {
 function entryItem(e, { showDate = true, inPerson = false } = {}) {
   const loan = L.needsPerson(e.type), v = L.cashEffect(e);
   const title = loan ? (inPerson ? L.TYPES[e.type].label : `${LOAN_TEXT[e.type]} ${L.personName(state, e.personId)}`) : e.type === 'unsaved' ? `From ${e.category}` : e.category;
-  const sub = [showDate && L.fmtDate(e.date), e.note].filter(Boolean).join(' · ');
+  const sub = [showDate && L.fmtDate(e.date), e.old && 'Old loan', e.note].filter(Boolean).join(' · ');
   return h('button', { class: 'item', type: 'button', onclick: () => entryForm({ entry: e }) },
     h('span', { class: 'emoji', 'aria-hidden': 'true' }, loan ? LOAN[e.type] : emojiFor(e.category)),
     h('span', { class: 'mid' }, h('span', {}, title), sub && h('span', { class: 'muted' }, sub)),
-    h('span', { class: 'amt' + (v > 0 ? ' in' : '') }, cash(v, { sign: true })));
+    h('span', { class: 'amt' + (v > 0 ? ' in' : '') }, e.old ? cash(e.amount) : cash(v, { sign: true })));
 }
 const listCard = (items) => h('div', { class: 'card list' }, items);
 const tile = (label, value, small, onclick) =>
