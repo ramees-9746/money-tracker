@@ -1,0 +1,5 @@
+# Never upload money data
+my-money-*.txt
+my-money-*.json
+my-money-*.csv
+node_modules/

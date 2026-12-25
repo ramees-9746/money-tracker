@@ -1,0 +1,150 @@
+// Run with: node --test
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as L from './logic.js';
+
+let n = 0;
+const e = (type, units, date, extra = {}) => ({
+  id: 'x' + ++n, created: n, type, amount: units * 1000, date, note: '',
+  ...(L.needsPerson(type) ? { personId: 'arun' } : { category: 'Food' }), ...extra,
+});
+const st = (entries, opening = 0) => ({ ...L.newState(), opening: opening * 1000, people: [{ id: 'arun', name: 'Arun', phone: '', note: '', due: null }], entries });
+
+test('lent money lowers the balance but is not spending', () => {
+  const s = st([e('lent', 1000, '2026-12-01'), e('gotback', 400, '2026-12-05')], 5000);
+  assert.equal(L.balance(s), 4400_000);
+  assert.equal(L.totals(s.entries, '2026-12-01', '2026-12-31').expense, 0);
+  assert.equal(L.people(s)[0].owes, 600_000);
+});
+test('borrowed money, part paid back', () => {
+  const s = st([e('borrowed', 500, '2026-12-01'), e('repaid', 200, '2026-12-05')]);
+  assert.equal(L.balance(s), 300_000);
+  assert.deepEqual(L.owedTotals(L.people(s)), { toMe: 0, byMe: 300_000 });
+});
+test('data from the first version gets a people list', () => {
+  const old = (type, units, created, person) => ({ id: 'o' + created, created, type, amount: units * 1000, date: '2026-01-01', note: '', person });
+  const s = L.readBackup(JSON.stringify({ version: 1, currency: 'INR', opening: 0, entries: [old('lent', 10, 1, 'arun '), old('lent', 5, 2, 'Arun'), old('borrowed', 7, 3, 'Meera')] }));
+  assert.equal(s.version, 2);
+  assert.deepEqual(L.people(s).map((p) => [p.name, p.owes]), [['Arun', 15_000], ['Meera', -7_000]]);
+  assert.deepEqual(L.readBackup(JSON.stringify(s)), s);
+});
+const rule = (x) => ({ id: 'r1', name: 'Bike loan', category: 'EMI', amount: 2_000_000, day: 5, next: '2026-10-05', left: null, ask: false, paused: false, ...x });
+const withRules = (...rules) => ({ ...st([]), rules });
+test('monthly payments catch up once, even after months closed', () => {
+  const a = L.runRules(withRules(rule()), '2026-12-25');
+  assert.deepEqual(a.added.map((e) => e.date), ['2026-10-05', '2026-11-05', '2026-12-05']);
+  assert.equal(a.state.rules[0].next, '2027-01-05');
+  assert.equal(L.runRules(a.state, '2026-12-25').added.length, 0);
+  const stale = { ...a.state, rules: [rule()] }; // another tab with an old rule
+  assert.equal(L.runRules(stale, '2026-12-25').added.length, 0);
+});
+test('a payment on day 31 follows short months', () => {
+  const a = L.runRules(withRules(rule({ day: 31, next: '2027-01-31' })), '2027-04-30');
+  assert.deepEqual(a.added.map((e) => e.date), ['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30']);
+});
+test('payments left, paused, ask first and not due yet', () => {
+  const a = L.runRules(withRules(rule({ left: 2 })), '2026-12-25');
+  assert.equal(a.added.length, 2); assert.equal(a.state.rules[0].left, 0);
+  for (const x of [{ paused: true }, { ask: true }, { left: 0 }, { next: '2026-12-26' }]) assert.equal(L.runRules(withRules(rule(x)), '2026-12-25').added.length, 0);
+  assert.equal(L.afterSkip(rule({ left: 3 })).left, 3);
+  assert.equal(L.resume(rule({ paused: true }), '2026-12-25').next, '2027-01-05');
+  assert.equal(L.countDue(rule(), '2026-12-25'), 3);
+});
+test('rules survive a backup, damaged ones are refused', () => {
+  const s = { ...L.runRules(withRules(rule({ left: 9 })), '2026-12-25').state, openingSet: true };
+  assert.deepEqual(L.readBackup(JSON.stringify(s)), s);
+  for (const x of [{ amount: 0 }, { next: 'x' }, { day: 40 }, { left: -1 }]) assert.throws(() => L.readBackup(JSON.stringify(withRules(rule(x)))));
+  assert.throws(() => L.readBackup(JSON.stringify({ ...st([e('lent', 5, '2026-01-01')]), people: [] })));
+});
+test('parse amounts', () => {
+  const ok = { '1250': 1250000, '1,250.50': 1250500, '1,00,000': 100000000, '12,50': 12500, '.5': 500, '0.1': 100, '5.': 5000 };
+  for (const [t, v] of Object.entries(ok)) assert.equal(L.parseAmount(t), v, t);
+  for (const t of ['', '.', 'abc', '-5', '1.234', '1,2,3', '1e5', '99999999999999']) assert.equal(L.parseAmount(t), null, t);
+  assert.equal(L.parseAmount('1.234', 3), 1234);
+});
+test('small amounts add without rounding errors', () => {
+  assert.equal(L.balance(st([e('income', .1, '2026-01-01'), e('income', .2, '2026-01-01')])), 300);
+});
+test('money text', () => {
+  assert.equal(L.money(123456_000, 'INR'), '₹1,23,456');
+  assert.equal(L.money(-12500, 'INR'), '−₹12.50');
+  assert.equal(L.axisFormat(200000, 'INR')(50000), '0.5L');
+  assert.equal(L.axisFormat(5000, 'INR')(5000), '5,000');
+});
+test('month arithmetic at month ends', () => {
+  assert.equal(L.addMonths('2026-03-31', -1), '2026-02-28');
+  assert.equal(L.addMonths('2026-01-15', -1), '2025-12-15');
+  assert.equal(L.monthEnd('2028-02-10'), '2028-02-29');
+  assert.equal(L.isDate('2026-02-30'), false);
+});
+test('periods', () => {
+  const m = L.periodRange('month', '2026-03-31');
+  assert.deepEqual([m.from, m.to, m.prev.from, m.prev.to], ['2026-03-01', '2026-03-31', '2026-02-01', '2026-02-28']);
+  const l = L.periodRange('last', '2026-01-10');
+  assert.deepEqual([l.from, l.to, l.prev.to], ['2025-12-01', '2025-12-31', '2025-11-30']);
+  assert.equal(L.periodRange('m3', '2026-12-25').from, '2026-10-01');
+  assert.equal(L.periodRange('custom', '2026-12-25', [], { from: '2026-05-02', to: '2026-05-01' }).from, '2026-05-01');
+});
+test('chart buckets cover every entry once', () => {
+  const list = [];
+  for (let i = 0; i < 800; i++) list.push(e(i % 3 ? 'expense' : 'income', i + 1, L.addDays('2024-11-07', i)));
+  for (const [f, t] of [['2026-12-01', '2026-12-31'], ['2026-10-01', '2026-12-31'], ['2025-03-05', '2026-11-20'], ['2024-11-07', '2026-12-31']]) {
+    const b = L.buckets(list, f, t), tot = L.totals(list, f, t);
+    assert.equal(b.reduce((s, x) => s + x.expense, 0), tot.expense);
+    assert.equal(b.reduce((s, x) => s + x.income, 0), tot.income);
+    assert.equal(b[0].start, f); assert.equal(b.at(-1).end, t);
+  }
+});
+test('opening plus movements equals closing', () => {
+  const s = st([e('income', 900, '2026-11-03'), e('expense', 50, '2026-12-02'), e('lent', 100, '2026-12-03'), e('gotback', 30, '2026-12-09')], 10);
+  const t = L.totals(s.entries, '2026-12-01', '2026-12-31');
+  const moved = Object.entries(t).reduce((a, [k, v]) => a + L.TYPES[k].cash * v, 0);
+  assert.equal(L.balance(s, '2026-11-30') + moved, L.balance(s, '2026-12-31'));
+});
+test('backup round trip and bad files', () => {
+  const s = { ...st([e('lent', 5, '2026-01-01'), e('expense', 6, '2026-01-02', { note: 'tea' })], 7), openingSet: true };
+  assert.deepEqual(L.readBackup(JSON.stringify(s)), s);
+  for (const bad of ['', 'null', '{}', '{"version":1,"entries":[{}],"currency":"INR","opening":0}',
+    JSON.stringify({ ...s, entries: [{ ...s.entries[0], amount: -1 }] }),
+    JSON.stringify({ ...s, entries: [{ ...s.entries[0], type: 'constructor' }] })]) assert.throws(() => L.readBackup(bad));
+});
+test('savings lower the balance but are neither spending nor income', () => {
+  const s = st([e('income', 1000, '2026-12-01'), e('saving', 300, '2026-12-02', { category: 'SIP' }), e('unsaved', 100, '2026-12-03', { category: 'SIP' })]);
+  const t = L.totals(s.entries, '2026-12-01', '2026-12-31');
+  assert.deepEqual([L.balance(s), t.expense, t.income, t.saving], [800_000, 0, 1_000_000, 300_000]);
+});
+test('older chitty and SIP entries move to savings, balance unchanged', () => {
+  const s = st([e('expense', 50, '2026-12-01', { category: 'Chitty', rule: 'r1' }), e('expense', 20, '2026-12-01', { category: 'SIP' }), e('expense', 9, '2026-12-01'),
+    e('income', 70, '2026-12-01', { category: 'Chitty payout' })]);
+  const n = L.readBackup(JSON.stringify(s));
+  assert.deepEqual(n.entries.map((x) => [x.type, x.category]), [['saving', 'Chitty'], ['saving', 'SIP'], ['expense', 'Food'], ['unsaved', 'Chitty']]);
+  assert.equal(L.balance(n), L.balance(s)); assert.equal(n.entries[0].rule, 'r1');
+  assert.deepEqual(L.readBackup(JSON.stringify(n)), n);
+});
+test('monthly chitty is added as savings, EMI as an expense', () => {
+  const a = L.runRules(withRules(rule({ category: 'Chitty', next: '2026-12-05' }), rule({ id: 'r2', next: '2026-12-05' })), '2026-12-25');
+  assert.deepEqual(a.added.map((x) => x.type), ['saving', 'expense']);
+});
+test('return dates show only while money is open and near', () => {
+  const s = st([e('lent', 100, '2026-12-01')]);
+  const on = (due) => L.dueSoon({ ...s, people: [{ ...s.people[0], due }] }, '2026-12-25').length;
+  assert.deepEqual([on(null), on('2026-12-20'), on('2026-12-28'), on('2026-12-29')], [0, 1, 1, 0]);
+  s.entries.push(e('gotback', 100, '2026-12-02'));
+  assert.equal(on('2026-12-20'), 0);
+});
+test('spending limit', () => {
+  assert.deepEqual(L.limitStatus(5000_000, 12000_000, '2026-12-25'), { left: 7000_000, daysLeft: 7, share: 5 / 12, level: 'ok', perDay: 1000_000 });
+  assert.equal(L.limitStatus(10_000, 12_000, '2026-12-31').level, 'near');
+  assert.deepEqual([L.limitStatus(13_000, 12_000, '2026-12-31').level, L.limitStatus(13_000, 12_000, '2026-12-31').perDay], ['over', 0]);
+});
+test('limit, own categories and return dates survive a backup, bad ones are ignored', () => {
+  const s = { ...st([e('expense', 1, '2026-01-01', { category: 'Pets' })]), openingSet: true, limit: 5000, cats: { expense: ['Pets'], income: ['Tuition'] } };
+  s.people[0].due = '2027-01-05';
+  assert.deepEqual(L.readBackup(JSON.stringify(s)), s);
+  const n = L.readBackup(JSON.stringify({ ...s, limit: -4, cats: { expense: 'x', income: [3, ' A ', 'A'] } }));
+  assert.equal(n.limit, null); assert.deepEqual(n.cats, { expense: [], income: ['A'] });
+});
+test('csv is safe to open in Excel', () => {
+  const csv = L.toCSV(st([e('expense', 5, '2026-01-01', { note: '=1+1, "x"' })]));
+  assert.match(csv, /2026-01-01,Expense,Food,,"'=1\+1, ""x""",-5$/);
+});

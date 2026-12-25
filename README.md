@@ -1,0 +1,61 @@
+# My Money
+
+A simple phone app for expenses, income, lending and borrowing, with reports and charts.
+All data stays on the phone. There is no login and no server.
+
+## Try it on the PC
+
+    node serve.mjs
+
+Open http://localhost:8123. Data you enter here stays in this PC's browser and does not go to the phone.
+
+## Put it on the phone (free, with GitHub Pages)
+
+1. On github.com, create a new **public** repository, for example `money-tracker`.
+   Only the app code goes there, never your money data.
+2. Choose **uploading an existing file**, drag in all the files from this folder, and commit.
+3. Open **Settings > Pages**, set the branch to `main` and the folder to `/ (root)`, and save.
+4. After a minute or two, open `https://YOUR-USERNAME.github.io/money-tracker/` on the phone.
+5. Android (Chrome): menu > **Add to Home screen** > **Install**.
+   iPhone (Safari): Share > **Add to Home Screen**.
+
+Start entering data only after installing. On iPhone, the installed app and Safari keep separate data.
+
+## Monthly payments
+
+Home > Monthly payments: add a chitty, SIP, EMI or rent once. **Add by itself** adds a fixed amount on its date.
+**Ask me first** lets you check the amount each month. A web app cannot run while closed, so due payments are
+added, with their correct dates, the next time you open it.
+
+## Keeping it correct
+
+- Home > **Does this match?** compares the app with your real money and records the difference.
+- Settings > **Spending limit** shows on Home how much is left for the month.
+- Lent and borrowed entries can have a **Return by** date. Home shows it from 3 days before.
+- Tap **+ New** beside the categories to make your own.
+
+## Savings
+
+Chitty, SIP, fixed deposit and gold are **savings**. They lower the balance but are not counted as spending.
+When the money comes back, add it as **From savings**. It is not counted as income. Add only the profit as income,
+under Interest, if you want to see it.
+
+## Backup
+
+Settings > **Back up now** makes a file with everything in it. Save it to Drive or send it to yourself.
+The file is not encrypted, so keep it private. Never upload it to the GitHub repository.
+Settings > **Restore from a file** brings it back, also on a new phone.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `logic.js` | Money rules: balance, people, monthly payments, periods, backup |
+| `app.js` | Screens and buttons |
+| `charts.js` | Column charts and tooltips |
+| `style.css` | Look, dark mode, print layout |
+| `sw.js` | Makes the app open without internet. If you add a new file, list it here |
+| `logic.test.mjs` | Tests for the money rules. Run `node --test` |
+
+**After changing any file, raise the number in `CACHE` at the top of `sw.js`** (for example `v4` to `v5`) before uploading.
+Phones then fetch the new version and Home shows **Update now**. Without this, phones keep the old version.
