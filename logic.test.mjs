@@ -28,7 +28,7 @@ test('data from the first version gets a people list', () => {
   assert.deepEqual(L.people(s).map((p) => [p.name, p.owes]), [['Arun', 15_000], ['Meera', -7_000]]);
   assert.deepEqual(L.readBackup(JSON.stringify(s)), s);
 });
-const rule = (x) => ({ id: 'r1', name: 'Bike loan', category: 'EMI', amount: 2_000_000, day: 5, next: '2026-10-05', left: null, ask: false, paused: false, ...x });
+const rule = (x) => ({ id: 'r1', name: 'Bike loan', category: 'EMI', amount: 2_000_000, day: 5, next: '2026-10-05', left: null, ask: false, paused: false, income: false, ...x });
 const withRules = (...rules) => ({ ...st([]), rules });
 test('monthly payments catch up once, even after months closed', () => {
   const a = L.runRules(withRules(rule()), '2026-12-25');
@@ -153,6 +153,47 @@ test('an old loan counts for the person but not for my balance', () => {
   assert.match(L.toCSV(s), /Lent \(old loan\),,Arun,,-2000/);
   const bad = L.readBackup(JSON.stringify({ ...s, entries: [e('gotback', 5, '2026-12-02', { old: true })] }));
   assert.equal(bad.entries[0].old, undefined);
+});
+test('monthly income is added as income', () => {
+  const a = L.runRules(withRules(rule({ category: 'Salary', income: true, next: '2026-12-01' })), '2026-12-25');
+  assert.equal(a.added[0].type, 'income'); assert.equal(L.balance(a.state), 2000_000);
+});
+test('quick categories follow what I use', () => {
+  const s = st([...Array(3)].map(() => e('expense', 1, '2026-12-20', { category: 'Pets' })).concat(e('expense', 1, '2026-12-20', { category: 'Fun' }), e('expense', 1, '2026-01-20', { category: 'Health' })));
+  assert.deepEqual(L.topCategories(s, '2026-12-25', 4), ['Pets', 'Fun', 'Food', 'Groceries']);
+});
+test('forecast from known monthly money only', () => {
+  const s = { ...st([], 10000), rules: [rule({ next: '2026-12-28', left: 2 }), rule({ id: 'r2', category: 'Salary', amount: 5000_000, day: 1, next: '2027-01-01', income: true })] };
+  const f = L.forecast(s, '2026-12-25', 3);
+  assert.deepEqual(f.points.map((p) => p.balance), [8000_000, 11000_000, 16000_000]);
+  assert.equal(f.habit.ready, false); assert.equal(f.known, true); assert.equal(f.monthSpend, 2000_000);
+  assert.equal(L.forecast(st([], 5), '2026-12-25').known, false);
+});
+test('forecast adds everyday spending per day, and rent once a month', () => {
+  const list = []; // 10 days of 100 a day, rent already paid this month
+  for (let i = 0; i < 10; i++) list.push(e('expense', 100, L.addDays('2026-12-11', i)));
+  list.push(e('expense', 6000, '2026-12-12', { category: 'Rent' }));
+  const f = L.forecast(st(list, 20000), '2026-12-20', 2);
+  assert.equal(f.habit.perDay, 100_000); assert.equal(f.habit.early, true);
+  assert.deepEqual([f.points[0].daily, f.points[0].usual], [1100_000, 0]);
+  assert.deepEqual([f.points[1].daily, f.points[1].usual], [3100_000, 6000_000]);
+  assert.equal(f.points[1].balance, (20000 - 7000 - 1100 - 9100) * 1000);
+  assert.equal(f.monthSpend, 8100_000);
+});
+test('forecast uses full months, never counts a monthly payment twice, and warns', () => {
+  const list = [];
+  for (const m of ['2026-09', '2026-10', '2026-11', '2026-12']) list.push(e('income', 1000, m + '-01', { category: 'Salary' }), e('expense', 900, m + '-02', { category: 'EMI' }), e('expense', 500, m + '-03', { category: 'Rent' }));
+  const s = { ...st(list), rules: [rule({ amount: 900_000, next: '2027-01-02' })] };
+  const f = L.forecast(s, '2026-12-25', 3);
+  assert.deepEqual(f.habit.monthly, { expense: 500_000, income: 1000_000, saving: 0 });
+  assert.deepEqual(f.points.map((p) => p.balance), [-1600_000, -2000_000, -2400_000]);
+  assert.equal(f.low.date, '2026-12-31');
+});
+test('forecast counts what I must give by its date, but not what I will get', () => {
+  const s = st([e('borrowed', 300, '2026-12-01')], 1000); s.people[0].due = '2027-01-10';
+  assert.deepEqual(L.forecast(s, '2026-12-25', 3).points.map((p) => p.balance), [1300_000, 1000_000, 1000_000]);
+  s.people[0].due = '2026-12-10'; assert.equal(L.forecast(s, '2026-12-25', 1).points[0].balance, 1000_000);
+  assert.equal(L.forecast({ ...st([e('lent', 300, '2026-12-01')], 1000) }, '2026-12-25', 1).points[0].balance, 700_000);
 });
 test('csv is safe to open in Excel', () => {
   const csv = L.toCSV(st([e('expense', 5, '2026-01-01', { note: '=1+1, "x"' })]));

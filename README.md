@@ -21,6 +21,17 @@ Open http://localhost:8123. Data you enter here stays in this PC's browser and d
 
 Start entering data only after installing. On iPhone, the installed app and Safari keep separate data.
 
+## Fast entry
+
+- **+** or a category on Home opens **Quick expense**: amount, category, save.
+- Hold the app icon for **Add expense**, **Add income**, **I lent** and **I borrowed** (Android).
+- **Widget (Android):** Settings > Home screen widget. It is a tiny extra app with no permissions that opens the right form.
+
+## Forecast
+
+Counts monthly payments and income on their dates, everyday spending as a daily average (after 7 days of entries), and rent
+or bills once a month. Money people owe you is not counted, because it may come late.
+
 ## Monthly payments
 
 Home > Monthly payments: add a chitty, SIP, EMI or rent once. **Add by itself** adds a fixed amount on its date.
@@ -51,11 +62,12 @@ Settings > **Restore from a file** brings it back, also on a new phone.
 
 | File | What it does |
 |---|---|
-| `logic.js` | Money rules: balance, people, monthly payments, periods, backup |
+| `logic.js` | Money rules: balance, people, monthly payments, forecast, periods, backup |
 | `app.js` | Screens and buttons |
-| `charts.js` | Column charts and tooltips |
+| `charts.js` | Charts and tooltips |
 | `style.css` | Look, dark mode, print layout |
 | `sw.js` | Makes the app open without internet. If you add a new file, list it here |
+| `widget/` | The Android widget. Build with `node widget/build.mjs`. Keep `widget/signing` safe and never upload it: updates need the same key |
 | `logic.test.mjs` | Tests for the money rules. Run `node --test` |
 
 **After changing any file, raise the number in `CACHE` at the top of `sw.js`** (for example `v4` to `v5`) before uploading.

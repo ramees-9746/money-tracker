@@ -1,5 +1,5 @@
 import * as L from './logic.js';
-import { columnChart, showTip, hideTip, bucketName } from './charts.js';
+import { columnChart, lineChart, showTip, hideTip, bucketName } from './charts.js';
 
 const KEY = 'my-money';
 const EXPENSE = { Food: '🍽️', Groceries: '🛒', Travel: '🚌', Fuel: '⛽', Bills: '🧾', Rent: '🏠', Shopping: '🛍️', Health: '💊',
@@ -124,17 +124,71 @@ function categoryChips(list, chosen, type, choose) {
   } }, '+ New')];
 }
 
+// ---------- quick expense: own number keys, because phones do not open the keyboard by themselves ----------
+function quickAdd(category = null) {
+  const digits = L.digitsFor(state.currency), sym = L.currencySymbol(state.currency);
+  let typed = '', cat = category;
+  const show = h('div', { class: 'quick-amount', 'aria-live': 'polite', tabindex: -1, autofocus: true });
+  const cats = h('div', { class: 'quick-cats', role: 'group', 'aria-label': 'Category' });
+  const ok = h('button', { class: 'btn main', type: 'submit' }, 'Save');
+  const list = L.topCategories(state, today(), 7);
+  if (cat && !list.includes(cat)) list.splice(-1, 1, cat);
+  const value = () => L.parseAmount(typed, digits);
+  function press(key) {
+    if (key === '⌫') typed = typed.slice(0, -1);
+    else {
+      const next = key === '.' && !typed ? '0.' : typed === '0' && key !== '.' ? key : typed + key;
+      if (L.parseAmount(next, digits) == null || (key === '.' && !digits)) return; // second dot, too long, too many decimals
+      typed = next;
+    }
+    update();
+  }
+  function update() {
+    const [w, f] = typed.split('.');
+    show.replaceChildren(h('span', {}, sym), h('b', { class: typed ? '' : 'empty-amount' }, (typed ? L.money(Number(w) * L.UNIT, state.currency).replace(sym, '').trim() : '0') + (f == null ? '' : '.' + f)));
+    cats.replaceChildren(...list.map((c) => quickCat(c, () => { cat = c; update(); }, c === cat)), quickCat('More', full, false, '⋯'));
+    ok.disabled = !value();
+    ok.textContent = value() && cat ? `Save ${cash(value())} for ${cat}` : value() ? 'Choose a category' : 'Enter an amount';
+    ok.classList.toggle('wait', !cat);
+  }
+  const full = () => { dlg.close(); entryForm({ amount: typed, category: cat }); };
+  const other = (type) => () => { dlg.close(); entryForm({ type, amount: typed }); };
+  function submit(ev) {
+    ev.preventDefault();
+    if (!value() || !cat) return;
+    const e = { id: crypto.randomUUID(), created: Date.now(), type: 'expense', category: cat, amount: value(), date: today(), note: '' };
+    if (save({ ...state, entries: [...state.entries, e] })) { dlg.close(); toast(`Saved ${cash(e.amount)} for ${cat}`, 'Undo', () => save({ ...state, entries: state.entries.filter((x) => x.id !== e.id) })); }
+  }
+  const dlg = openDialog(h('form', { class: 'quick', onsubmit: submit, novalidate: true },
+    h('div', { class: 'top' }, h('h1', {}, 'Quick expense'), iconBtn('close', 'Close', () => dlg.close())),
+    show, cats,
+    h('div', { class: 'keys' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map((k) =>
+      h('button', { type: 'button', 'aria-label': k === '⌫' ? 'Delete last digit' : k === '.' ? 'Decimal point' : k, onclick: () => press(k) }, k))),
+    ok,
+    h('div', { class: 'quick-more' }, h('button', { type: 'button', onclick: full }, 'More options'),
+      [['income', 'Income'], ['saving', 'Savings'], ['lent', 'Lent'], ['borrowed', 'Borrowed']].map(([t, label]) => h('button', { type: 'button', onclick: other(t) }, label)))), 'Quick expense');
+  dlg.addEventListener('keydown', (ev) => { // a real keyboard works too
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (/^[0-9.]$/.test(ev.key)) { ev.preventDefault(); press(ev.key); } else if (ev.key === 'Backspace') { ev.preventDefault(); press('⌫'); }
+    else if (ev.key === 'Enter' && value() && cat) { ev.preventDefault(); submit(ev); }
+  });
+  update();
+}
+const quickCat = (name, onclick, on = false, emoji = emojiFor(name)) => h('button', { type: 'button', class: 'quick-cat', 'aria-pressed': String(on), onclick },
+  h('i', { 'aria-hidden': 'true' }, emoji), h('span', {}, name));
+
 // ---------- add / edit ----------
 // rule: confirms one due monthly payment
-function entryForm({ entry, type = 'expense', personId = null, rule } = {}) {
-  const d = entry ? { ...entry } : rule ? L.ruleEntry(rule) : { type, personId, date: today(), note: '' };
+// amount, category: carried over from quick expense
+function entryForm({ entry, type = 'expense', personId = null, rule, amount: typedAmount = '', category = null } = {}) {
+  const d = entry ? { ...entry } : rule ? L.ruleEntry(rule) : { type, personId, category, date: today(), note: '' };
   const settle = d.type === 'gotback' || d.type === 'repaid';
   const known = L.people({ ...state, entries: state.entries.filter((e) => e.id !== entry?.id) })
     .sort((a, b) => b.used - a.used || a.name.localeCompare(b.name)); // last used first
   const sym = L.currencySymbol(state.currency);
 
   const amount = h('input', { inputmode: 'decimal', autocomplete: 'off', 'aria-label': `Amount in ${state.currency}`, placeholder: '0',
-    value: d.amount ? L.amountText(d.amount) : '', oninput: () => update() });
+    value: d.amount ? L.amountText(d.amount) : typedAmount, oninput: () => update() });
   const who = h('input', { autocomplete: 'off', autocapitalize: 'words', maxlength: 60, placeholder: known.length ? 'Search or type a new name' : 'Type a name', oninput: () => update() });
   const date = h('input', { type: 'date', value: d.date, max: today() });
   const note = h('input', { value: d.note, maxlength: 200, autocomplete: 'off', placeholder: 'Optional' });
@@ -232,7 +286,7 @@ function entryForm({ entry, type = 'expense', personId = null, rule } = {}) {
     catBox, personBox, oldBox, dueBox, result,
     h('div', { class: 'row' }, h('label', { class: 'field' }, 'Date', date), h('label', { class: 'field' }, 'Note', note)),
     error,
-    h('div', { class: 'row' }, entry && btn('Delete', remove, 'bad'), h('button', { class: 'btn main', type: 'submit' }, 'Save'))), title);
+    h('div', { class: 'row actions' }, entry && btn('Delete', remove, 'bad'), h('button', { class: 'btn main', type: 'submit' }, 'Save'))), title);
   update();
   amount.focus();
 }
@@ -285,14 +339,14 @@ async function importContacts() {
 }
 
 // ---------- monthly payments ----------
-function ruleForm(rule) {
-  const d = { category: rule?.category ?? null, ask: rule?.ask ?? false };
+function ruleForm(rule, income = false) {
+  const d = { category: rule?.category ?? null, ask: rule?.ask ?? false, income: rule?.income ?? income };
   const digits = L.digitsFor(state.currency);
   const amount = h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0', 'aria-label': `Amount in ${state.currency}`, value: rule ? L.amountText(rule.amount) : '', oninput: () => update() });
-  const name = h('input', { value: rule?.name ?? '', maxlength: 60, autocomplete: 'off', placeholder: 'Like “Bike loan”' });
+  const name = h('input', { value: rule?.name ?? '', maxlength: 60, autocomplete: 'off', placeholder: d.income ? 'Like “Office salary”' : 'Like “Bike loan”' });
   const next = h('input', { type: 'date', value: rule?.next ?? today(), oninput: () => update() });
   const left = h('input', { inputmode: 'numeric', autocomplete: 'off', placeholder: 'No end', value: rule?.left ?? '', oninput: () => update() });
-  const first = ['Chitty', 'SIP', 'EMI', 'Rent', 'Bills', 'Insurance'];
+  const choices = d.income ? Object.keys(INCOME) : ['Chitty', 'SIP', 'EMI', 'Rent', 'Bills', 'Insurance', ...Object.keys({ ...SAVING, ...EXPENSE })];
   const cats = h('div', { class: 'chips', role: 'group', 'aria-label': 'Category' });
   const mode = h('div', { class: 'seg', role: 'group', 'aria-label': 'How to add' }, [[false, 'Add by itself'], [true, 'Ask me first']].map(([ask, label]) =>
     h('button', { type: 'button', 'data-ask': String(ask), onclick: () => { d.ask = ask; update(); } }, label)));
@@ -303,7 +357,7 @@ function ruleForm(rule) {
   function read() {
     return { id: rule?.id ?? crypto.randomUUID(), name: L.cleanName(name.value) || d.category, category: d.category, amount: L.parseAmount(amount.value, digits),
       // keep day 31 when February shortened the date and I did not change it
-      day: rule && next.value === rule.next ? rule.day : Number(next.value.slice(8)), next: next.value, left: leftValue(), ask: d.ask, paused: rule?.paused ?? false };
+      day: rule && next.value === rule.next ? rule.day : Number(next.value.slice(8)), next: next.value, left: leftValue(), ask: d.ask, paused: rule?.paused ?? false, income: d.income };
   }
   const oldest = L.addMonths(today(), -60);
   const dateOk = () => L.isDate(next.value) && next.value >= oldest;
@@ -311,12 +365,12 @@ function ruleForm(rule) {
     error.hidden = true;
     if (cats.dataset.key !== String(d.category)) {
       cats.dataset.key = String(d.category);
-      cats.replaceChildren(...categoryChips([...first, ...Object.keys({ ...SAVING, ...EXPENSE })], d.category, 'expense', (c) => { d.category = c; update(); }));
+      cats.replaceChildren(...categoryChips(choices, d.category, d.income ? 'income' : 'expense', (c) => { d.category = c; update(); }));
     }
     for (const b of mode.children) b.setAttribute('aria-pressed', b.dataset.ask === String(d.ask));
     const past = dateOk() && !Number.isNaN(leftValue()) ? L.countDue(read(), today()) : 0;
-    hint.textContent = d.ask ? 'Good when the amount changes, like a chitty. You check the amount each month before it is added.'
-      : 'Good for a fixed amount, like an SIP or EMI. It is added on its date.' + (past ? ` ${past} ${past === 1 ? 'payment' : 'payments'} up to today will be added when you save.` : '');
+    hint.textContent = d.ask ? 'You check the amount each month before it is added. Good when the amount changes.'
+      : 'It is added on its date. Good for a fixed amount.' + (past ? ` ${past} ${past === 1 ? 'payment' : 'payments'} up to today will be added when you save.` : '');
   }
   function submit(ev) {
     ev.preventDefault();
@@ -337,15 +391,15 @@ function ruleForm(rule) {
     toast('Deleted. Payments already added are kept.', 'Undo', () => save({ ...state, rules: [...state.rules, rule] }));
   }
   const paid = rule ? state.entries.filter((e) => e.rule === rule.id) : [];
-  const title = rule ? 'Edit monthly payment' : 'Add monthly payment';
+  const title = `${rule ? 'Edit' : 'Add'} monthly ${d.income ? 'income' : 'payment'}`;
   const dlg = openDialog(h('form', { onsubmit: submit, novalidate: true },
     h('div', { class: 'top' }, h('h1', {}, title), iconBtn('close', 'Close', () => dlg.close())),
-    rule && h('p', { class: 'muted' }, `Paid ${paid.length} ${paid.length === 1 ? 'time' : 'times'} in this app, ${cash(paid.reduce((s, e) => s + e.amount, 0))} in total. Changes here apply to future payments only.`),
+    rule && h('p', { class: 'muted' }, `${d.income ? 'Received' : 'Paid'} ${paid.length} ${paid.length === 1 ? 'time' : 'times'} in this app, ${cash(paid.reduce((s, e) => s + e.amount, 0))} in total. Changes here apply to future payments only.`),
     h('div', { class: 'amount' }, h('span', {}, L.currencySymbol(state.currency)), amount),
     h('div', { class: 'field' }, h('span', {}, 'Category'), cats), h('label', { class: 'field' }, 'Name', name),
     h('div', { class: 'row' }, h('label', { class: 'field' }, 'Next payment date', next), h('label', { class: 'field' }, 'Payments left', left)),
     mode, hint, error,
-    h('div', { class: 'row' }, rule && btn('Delete', remove, 'bad'),
+    h('div', { class: 'row actions' }, rule && btn('Delete', remove, 'bad'),
       rule && rule.left !== 0 && (rule.paused ? btn('Resume', change((x) => L.resume(x, today()), 'Resumed')) : btn('Pause', change((x) => ({ ...x, paused: true }), 'Paused'))),
       h('button', { class: 'btn main', type: 'submit' }, 'Save'))), title);
   update();
@@ -363,7 +417,7 @@ function ruleItem(r) {
   return h('button', { class: 'item', type: 'button', onclick: () => ruleForm(r) },
     h('span', { class: 'emoji', 'aria-hidden': 'true' }, emojiFor(r.category)),
     h('span', { class: 'mid' }, h('span', {}, r.name), h('span', { class: 'muted' }, sub)),
-    h('span', { class: 'amt' }, cash(r.amount), L.isActive(r) && h('small', {}, r.ask ? 'asks first' : 'automatic')));
+    h('span', { class: 'amt' + (r.income ? ' in' : '') }, cash(r.income ? r.amount : -r.amount, { sign: true }), L.isActive(r) && h('small', {}, r.ask ? 'asks first' : 'automatic')));
 }
 const byNext = (a, b) => a.next.localeCompare(b.next);
 function dueCards() {
@@ -371,17 +425,21 @@ function dueCards() {
     h('h2', {}, `${r.name} is due`), h('p', { class: 'muted' }, `${L.fmtDate(r.next)} · about ${cash(r.amount)}`),
     h('div', { class: 'row' },
       btn('Skip', () => { if (save({ ...state, rules: state.rules.map((x) => (x.id === r.id ? L.afterSkip(x) : x)) })) toast('Skipped', 'Undo', () => save({ ...state, rules: state.rules.map((x) => (x.id === r.id ? r : x)) })); }),
-      btn('I paid', () => entryForm({ rule: r }), 'main'))));
+      btn(r.income ? 'I got it' : 'I paid', () => entryForm({ rule: r }), 'main'))));
 }
 function payments() {
   const on = state.rules.filter(L.isActive).sort(byNext), off = state.rules.filter((r) => !L.isActive(r));
-  const sum = (list) => list.reduce((s, r) => s + r.amount, 0), kept = sum(on.filter((r) => L.isSaving(r.category)));
+  const goes = on.filter((r) => !r.income), comes = on.filter((r) => r.income);
+  const sum = (list) => list.reduce((s, r) => s + r.amount, 0), kept = sum(goes.filter((r) => L.isSaving(r.category)));
   return [
     h('div', { class: 'top' }, iconBtn('back', 'Back to home', () => go('home')), h('h1', {}, 'Monthly payments'), h('span', { class: 'icon' })),
-    h('div', { class: 'card hero' }, h('span', { class: 'muted' }, 'Going out every month'), h('b', {}, cash(sum(on))), kept > 0 && h('span', { class: 'muted' }, `${cash(kept)} of this is savings`)),
+    h('div', { class: 'card hero' }, h('span', { class: 'muted' }, 'Going out every month'), h('b', {}, cash(sum(goes))), kept > 0 && h('span', { class: 'muted' }, `${cash(kept)} of this is savings`),
+      comes.length > 0 && split(['Coming in', cash(sum(comes))], ['Left after these', cash(sum(comes) - sum(goes))])),
     dueCards(),
-    btn('Add monthly payment', () => ruleForm(), 'main'),
-    on.length ? listCard(on.map(ruleItem)) : h('div', { class: 'card empty' }, 'Add your chitty, SIP, EMI or rent once. The app then keeps track of it every month.'),
+    h('div', { class: 'row' }, btn('Add monthly payment', () => ruleForm(), 'main'), btn('Add monthly income', () => ruleForm(null, true))),
+    on.length ? null : h('div', { class: 'card empty' }, 'Add your salary, chitty, SIP, EMI or rent once. The app then keeps track of it every month.'),
+    comes.length > 0 && h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Coming in')), listCard(comes.map(ruleItem))),
+    goes.length > 0 && h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Going out')), listCard(goes.map(ruleItem))),
     off.length > 0 && h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Paused or finished')), listCard(off.map(ruleItem))),
   ];
 }
@@ -397,6 +455,20 @@ function entryItem(e, { showDate = true, inPerson = false } = {}) {
     h('span', { class: 'amt' + (v > 0 ? ' in' : '') }, e.old ? cash(e.amount) : cash(v, { sign: true })));
 }
 const listCard = (items) => h('div', { class: 'card list' }, items);
+const split = (...cells) => h('div', { class: 'split' }, cells.map(([label, value]) => h('div', {}, h('span', {}, label), h('strong', {}, value))));
+const section = (title, link, onclick, ...body) => h('section', {}, h('div', { class: 'head' }, h('h2', {}, title), link && h('button', { type: 'button', onclick }, link)), ...body);
+// Where the income went: one bar, with a line for each part.
+function flowCard(t, small) {
+  const left = t.income - t.expense - t.saving, all = Math.max(t.income, t.expense + t.saving);
+  const parts = [['Spent', t.expense, 'c-spent'], t.saving > 0 && ['Savings', t.saving, 'c-saving'], t.income > 0 && left >= 0 && ['Left over', left, 'c-left']].filter(Boolean);
+  const [title, big] = !t.income ? ['Spent', t.expense] : left < 0 ? ['Short by', -left] : ['Left over', left];
+  const share = (v) => Math.round((v / all) * 100) + '%';
+  return h('div', { class: 'card' }, h('div', {}, h('span', { class: 'muted' }, title), h('div', { class: 'big' }, cash(big)), small && h('span', { class: 'muted' }, small)),
+    all > 0 && h('div', { class: 'flow', role: 'img', 'aria-label': parts.map(([n, v]) => `${n} ${cash(v)}, ${share(v)}`).join('. ') },
+      parts.filter(([, v]) => v > 0).map(([, v, cls]) => { const b = h('div', { class: cls }, v / all >= 0.14 ? share(v) : ''); b.style.flexGrow = v / all; return b; })),
+    h('div', { class: 'lines' }, h('div', {}, h('i', { class: 'none' }), h('span', {}, 'Income'), h('b', {}, cash(t.income))),
+      parts.map(([n, v, cls]) => h('div', {}, h('i', { class: cls }), h('span', {}, n), h('b', {}, cash(v))))));
+}
 const tile = (label, value, small, onclick) =>
   h(onclick ? 'button' : 'div', { class: 'tile', type: onclick && 'button', onclick }, h('span', { class: 'muted' }, label), h('b', {}, value), small && h('small', {}, small));
 function change(now, before, versus) {
@@ -405,55 +477,104 @@ function change(now, before, versus) {
   return p === 0 ? `No change vs ${versus}` : `${p > 0 ? '▲' : '▼'} ${Math.abs(p)}% vs ${versus}`;
 }
 
+// Compares with the time before only if I already used the app then.
+function fairPeriod(id, now) {
+  const r = L.periodRange(id, now, state.entries, rep), first = state.entries.reduce((m, e) => (e.date < m ? e.date : m), now);
+  return r.prev && first > L.addDays(r.prev.from, 6) ? { ...r, prev: null } : r;
+}
+
 // ---------- screens ----------
 function home() {
-  const now = today(), r = L.periodRange('month', now);
-  const t = L.totals(state.entries, r.from, r.to), p = L.totals(state.entries, r.prev.from, r.prev.to);
-  const owed = L.owedTotals(L.people(state));
-  const settleSoon = L.dueSoon(state, now);
-  const everSaved = L.totals(state.entries, '0000-01-01', now).saving;
+  const now = today(), r = fairPeriod('month', now);
+  const t = L.totals(state.entries, r.from, r.to), p = r.prev && L.totals(state.entries, r.prev.from, r.prev.to);
+  const owed = L.owedTotals(L.people(state)), have = L.balance(state), net = owed.toMe - owed.byMe;
+  const settleSoon = L.dueSoon(state, now), f = L.forecast(state, now);
   const coming = state.rules.filter(L.isActive).sort(byNext);
-  const recent = L.newestFirst(state.entries).slice(0, 6);
+  const recent = L.newestFirst(state.entries).slice(0, 5);
   const needsBackup = state.entries.length >= 10 && (!state.snoozeUntil || now >= state.snoozeUntil)
     && (!state.lastBackup || L.daysBetween(state.lastBackup, now) > 8);
   return [
-    h('div', { class: 'top' }, h('h1', {}, 'My Money'), iconBtn('gear', 'Settings', () => go('settings'))),
-    h('div', { class: 'card hero' }, h('span', { class: 'muted' }, 'Money I have now'), h('b', {}, cash(L.balance(state))),
-      state.openingSet && h('button', { type: 'button', class: 'check', onclick: checkBalance }, 'Does this match?')),
+    h('div', { class: 'top' }, h('div', {}, h('h1', {}, 'My Money'), h('span', { class: 'muted' }, L.fmtDate(now, { weekday: 'long', day: 'numeric', month: 'long' }))), iconBtn('gear', 'Settings', () => go('settings'))),
+    h('div', { class: 'card hero' }, h('span', { class: 'muted' }, 'Money I have now'), h('b', {}, cash(have)),
+      state.openingSet && h('button', { type: 'button', class: 'check', onclick: checkBalance }, 'Does this match?'),
+      (owed.toMe > 0 || owed.byMe > 0) && [split(['To get', cash(owed.toMe)], ['To give', cash(owed.byMe)], ['Difference', cash(net, { sign: true })]),
+        h('p', { class: 'muted' }, `${cash(have + net)} when everyone has settled`)]),
     damaged && h('div', { class: 'card' }, h('h2', {}, 'Your saved data could not be read'),
       h('p', { class: 'muted' }, 'A copy of it is kept on this device. To continue, restore your latest backup file.'), btn('Open Settings', () => go('settings'), 'main')),
     updateReady && h('div', { class: 'card' }, h('h2', {}, 'A new version is ready'), btn('Update now', updateReady, 'main')),
     !state.openingSet && openingCard(),
+    section('Quick expense', null, null, h('div', { class: 'card quick-cats' }, L.topCategories(state, now, 7).map((c) => quickCat(c, () => quickAdd(c))), quickCat('Other type', () => entryForm(), false, '⋯'))),
     dueCards(),
-    settleSoon.length > 0 && h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Time to settle')), listCard(settleSoon.map(personItem))),
-    state.limit && limitCard(t.expense),
+    settleSoon.length > 0 && section('Time to settle', null, null, listCard(settleSoon.map(personItem))),
     needsBackup && h('div', { class: 'card' }, h('h2', {}, 'Time to back up'),
       h('p', { class: 'muted' }, 'Your data is only on this phone. Save a copy somewhere else.'),
       h('div', { class: 'row' }, btn('Later', () => save({ ...state, snoozeUntil: L.addDays(now, 3) })), btn('Back up now', backup, 'main'))),
-    h('div', { class: 'tiles' },
-      tile('Spent this month', cash(t.expense), change(t.expense, p.expense, 'same days last month'), () => go('reports')),
-      tile('Income this month', cash(t.income), null, () => go('reports')),
-      tile('People owe me', cash(owed.toMe), null, () => go('people')),
-      tile('I owe', cash(owed.byMe), null, () => go('people')),
-      everSaved > 0 && tile('Savings this month', cash(t.saving), `${cash(everSaved)} put in so far`, () => go('reports'))),
-    h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Monthly payments'),
-      h('button', { type: 'button', onclick: () => go('payments') }, state.rules.length ? 'See all' : 'Add')),
-      coming.length ? listCard(coming.slice(0, 3).map(ruleItem))
-        : h('div', { class: 'card muted' }, 'Add your chitty, SIP or EMI once, and it is tracked every month.')),
-    h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Recent'),
-      recent.length > 0 && h('button', { type: 'button', onclick: () => go('history') }, 'See all')),
-      recent.length ? listCard(recent.map((e) => entryItem(e)))
-        : h('div', { class: 'card empty' }, h('p', {}, 'Nothing here yet. Tap + to add your first expense, income or loan.'))),
+    section('This month', 'Reports', () => go('reports'), flowCard(t, p?.expense ? 'Spending: ' + change(t.expense, p.expense, 'same days last month') : null)),
+    state.limit && limitCard(t.expense, f),
+    section('Forecast', f.known && 'See more', () => go('forecast'), forecastCard(f)),
+    section('Monthly payments', state.rules.length ? 'See all' : 'Add', () => go('payments'), coming.length ? listCard(coming.slice(0, 3).map(ruleItem))
+      : h('div', { class: 'card muted' }, 'Add your salary, chitty, SIP or EMI once, and it is tracked every month.')),
+    section('Recent', recent.length > 0 && 'See all', () => go('history'), recent.length ? listCard(recent.map((e) => entryItem(e)))
+      : h('div', { class: 'card empty' }, h('p', {}, 'Nothing here yet. Tap + to add your first expense, income or loan.'))),
   ];
 }
-function limitCard(spent) {
+
+// ---------- forecast ----------
+const shortDate = (s) => L.fmtDate(s, { day: 'numeric', month: 'short' });
+function forecastSums(points) { // adds up several months
+  const sum = (k) => points.reduce((s, p) => s + p[k], 0);
+  return [['Income to come', sum('in')], ['Monthly payments', -sum('planned')], ['Everyday spending', -sum('daily')], ['Rent, bills and savings', -sum('usual')], ['Money I must give back', -sum('give')]].filter(([, v]) => v);
+}
+const lines = (rows) => h('div', { class: 'lines' }, rows.map(([n, v]) => h('div', {}, h('span', {}, n), h('b', { class: v > 0 ? 'in' : '' }, cash(v, { sign: true })))));
+function forecastCard(f) {
+  if (!f.known) return h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Add your salary and monthly payments, and the app shows what will be left at the end of the month. After 7 days it also counts your everyday spending.'),
+    btn('Add monthly income', () => ruleForm(null, true)));
+  const n = L.daysBetween(today(), f.points[0].date) < 8 ? 2 : 1, p = f.points[n - 1]; // near the month end, the next month is more useful
+  return h('div', { class: 'card' }, h('div', {}, h('span', { class: 'muted' }, `On ${L.fmtDate(p.date)} I may have about`), h('div', { class: 'big' }, cash(p.balance))),
+    lines(forecastSums(f.points.slice(0, n))), lowWarning(f),
+    !f.hasIncome && h('p', { class: 'muted' }, 'No income is counted yet.'), !f.hasIncome && btn('Add monthly income', () => ruleForm(null, true)));
+}
+const lowWarning = (f) => f.low && h('p', { class: 'warn' }, `⚠ My money may run out in ${L.fmtDate(f.low.date, { month: 'long', year: 'numeric' })}.`);
+function forecastScreen() {
+  const now = today(), f = L.forecast(state, now), last = f.points.at(-1), g = f.habit, owed = L.owedTotals(L.people(state));
+  const top = h('div', { class: 'top' }, iconBtn('back', 'Back to home', () => go('home')), h('h1', {}, 'Forecast'), h('span', { class: 'icon' }));
+  if (!f.known) return [top, forecastCard(f)];
+  const firstDay = state.entries.reduce((m, e) => (e.date < m ? e.date : m), now);
+  const past = [3, 2, 1].map((n) => L.monthEnd(L.addMonths(L.monthStart(now), -n))).filter((d) => d >= firstDay);
+  const name = (d) => L.fmtDate(d, { month: 'short' });
+  const data = [...past.map((d) => ({ name: name(d), long: L.fmtDate(d), value: L.balance(state, d) })), { name: 'Now', long: 'Today', value: L.balance(state) },
+    ...f.points.filter((p) => p.date > now).map((p) => ({ name: name(p.date), long: L.fmtDate(p.date), value: p.balance, guess: true }))];
+  const host = h('div', { class: 'chart' });
+  lineChart(host, data, state.currency, cash, 'My money, month by month');
+  const usual = g.monthly.expense + g.monthly.saving;
+  const how = [
+    g.ready ? `Everyday spending: about ${cash(g.perDay)} a day, from your last ${g.days} days.` : `Everyday spending: not counted yet. The app needs 7 days of entries and has ${g.days}.`,
+    usual > 0 && `Rent, bills and savings you enter yourself: about ${cash(usual)} a month.`,
+    `Monthly payments and income: ${state.rules.filter(L.isActive).length} on your list, each on its date.`,
+    g.monthly.income > 0 && `Other regular income: about ${cash(g.monthly.income)} a month.`,
+    owed.toMe > 0 && `Not counted: ${cash(owed.toMe)} people owe you, because it may come late.`,
+    owed.byMe > 0 && 'Money you owe is counted only if it has a Return by date.',
+  ].filter(Boolean);
+  return [top,
+    h('div', { class: 'card hero' }, h('span', { class: 'muted' }, `On ${L.fmtDate(last.date)} I may have about`), h('b', {}, cash(last.balance)),
+      h('p', { class: 'muted' }, `${cash(last.balance - L.balance(state), { sign: true })} compared with today`)),
+    lowWarning(f) && h('div', { class: 'card' }, lowWarning(f)),
+    h('div', { class: 'card' }, h('h2', {}, 'My money, month by month'), h('p', { class: 'muted' }, 'Solid line: real. Dashed line: forecast.'), host,
+      h('div', {}, table([`Month (${L.currencySymbol(state.currency)})`, 'In', 'Out', 'At end'], f.points.map((p) => [L.fmtDate(p.date, { month: 'short', year: '2-digit' }), plain(p.in), plain(p.out), plain(p.balance)])))),
+    h('div', { class: 'card' }, h('h2', {}, 'How this is worked out'), h('ul', {}, how.map((x) => h('li', {}, x))),
+      h('p', { class: 'muted' }, g.ready && g.early ? 'This is an early guess. It gets better after 30 days of entries.' : 'This is a guess, not a promise. Big one-time costs are not known.')),
+    h('div', { class: 'row' }, btn('Add monthly income', () => ruleForm(null, true)), btn('Add monthly payment', () => ruleForm())),
+  ];
+}
+function limitCard(spent, f) {
   const s = L.limitStatus(spent, state.limit, today());
   const bar = h('div', { class: 'fill ' + s.level });
   bar.style.width = Math.min(100, s.share * 100) + '%';
   const text = { ok: `${cash(s.left)} left to spend`, near: `⚠ Only ${cash(s.left)} left to spend`, over: `⛔ Over your limit by ${cash(-s.left)}` }[s.level];
   return h('div', { class: 'card limit' }, h('h2', {}, text),
     h('div', { class: 'meter', role: 'meter', 'aria-label': 'Spending limit used', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.min(100, Math.round(s.share * 100)) }, bar),
-    h('p', { class: 'muted' }, `${cash(spent)} of ${cash(state.limit)} spent this month${s.perDay ? `. About ${cash(s.perDay)} a day is left.` : '.'}`));
+    h('p', { class: 'muted' }, `${cash(spent)} of ${cash(state.limit)} spent this month${s.perDay ? `. About ${cash(s.perDay)} a day is left.` : '.'}`),
+    f.habit.ready && h('p', { class: f.monthSpend > state.limit ? 'warn' : 'muted' }, `${f.monthSpend > state.limit ? '⚠ ' : ''}At this pace: about ${cash(f.monthSpend)} by ${shortDate(L.monthEnd(today()))}.`));
 }
 // Compares the app with real money and records what I forgot to enter.
 function checkBalance() {
@@ -514,7 +635,8 @@ function peopleScreen() {
   fill();
   return [
     h('div', { class: 'top' }, h('h1', {}, 'People')),
-    h('div', { class: 'tiles' }, tile('People owe me', cash(owed.toMe)), tile('I owe', cash(owed.byMe))),
+    h('div', { class: 'card hero' }, h('span', { class: 'muted' }, owed.toMe >= owed.byMe ? 'In total, I will get' : 'In total, I must give'), h('b', {}, cash(Math.abs(owed.toMe - owed.byMe))),
+      split(['To get', cash(owed.toMe)], ['To give', cash(owed.byMe)])),
     h('div', { class: 'row' }, btn('I lent', () => entryForm({ type: 'lent' }), 'main'), btn('I borrowed', () => entryForm({ type: 'borrowed' }))),
     h('div', { class: 'row' }, btn('Add person', () => personForm()), 'contacts' in navigator && btn('From contacts', importContacts)),
     list.length > 6 && h('label', { class: 'field' }, 'Search', h('input', { type: 'search', value: peopleQuery, oninput: (e) => { peopleQuery = e.target.value; fill(); } })),
@@ -580,6 +702,31 @@ function historyScreen() {
 
 // ---------- reports ----------
 const rep = { id: 'month', from: '', to: '' };
+const SHORT_PERIODS = { month: 'This month', last: 'Last month', m3: '3 months', m6: '6 months', year: 'This year', all: 'All', custom: 'Dates' };
+function quickFacts(r) {
+  const inside = state.entries.filter((e) => e.type === 'expense' && L.inRange(e, r.from, r.to));
+  if (!inside.length) return null;
+  const now = L.byCategory(state.entries, r.from, r.to), big = inside.reduce((m, e) => (e.amount > m.amount ? e : m));
+  const facts = [['🥇', `Most went to ${now[0].category}: ${cash(now[0].amount)}, ${Math.round(now[0].share * 100)}% of spending.`],
+    ['💸', `Biggest expense: ${cash(big.amount)} for ${big.note || big.category} on ${shortDate(big.date)}.`]];
+  const before = r.prev ? L.byCategory(state.entries, r.prev.from, r.prev.to) : [];
+  if (before.length) {
+    const diff = [...new Set([...now, ...before].map((c) => c.category))].map((c) => [c, (now.find((x) => x.category === c)?.amount ?? 0) - (before.find((x) => x.category === c)?.amount ?? 0)]).sort((a, b) => b[1] - a[1]);
+    const [up, down] = [diff[0], diff.at(-1)];
+    if (up[1] > 0) facts.push(['📈', `Went up most: ${up[0]}, ${cash(up[1])} more than before.`]);
+    if (down[1] < 0) facts.push(['📉', `Went down most: ${down[0]}, ${cash(-down[1])} less than before.`]);
+  }
+  const first = state.entries.reduce((m, e) => (e.date < m ? e.date : m), r.to), from = first > r.from ? first : r.from;
+  const free = L.daysBetween(from, r.to) - new Set(inside.filter((e) => e.date >= from).map((e) => e.date)).size;
+  if (free > 0) facts.push(['🌿', `${free} ${free === 1 ? 'day' : 'days'} without any spending.`]);
+  return h('div', { class: 'card' }, h('h2', {}, 'Quick facts'), h('div', { class: 'facts' }, facts.map(([icon, text]) => h('div', {}, h('i', { 'aria-hidden': 'true' }, icon), h('span', {}, text)))));
+}
+function categoryDialog(category, type, r) {
+  const list = L.newestFirst(state.entries).filter((e) => e.type === type && e.category === category && L.inRange(e, r.from, r.to));
+  const d = openDialog(h('form', { onsubmit: (e) => e.preventDefault() }, h('div', { class: 'top' }, h('h1', {}, `${emojiFor(category)} ${category}`), iconBtn('close', 'Close', () => d.close())),
+    h('p', { class: 'muted' }, `${cash(list.reduce((s, e) => s + e.amount, 0))} in ${list.length} ${list.length === 1 ? 'entry' : 'entries'}`),
+    h('div', { class: 'list flush', onclick: () => d.close() }, list.map((e) => entryItem(e)))), category);
+}
 function table(head, rows, totalRow) {
   return h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, head.map((c) => h('th', { scope: 'col' }, c)))),
     h('tbody', {}, rows.map((r) => h('tr', {}, r.map((c) => h('td', {}, c)))), totalRow && h('tr', { class: 'total' }, totalRow.map((c) => h('td', {}, c))))));
@@ -587,15 +734,16 @@ function table(head, rows, totalRow) {
 const asTable = (...args) => h('details', {}, h('summary', {}, 'Show as table'), table(...args));
 
 function reports() {
-  const now = today(), r = L.periodRange(rep.id, now, state.entries, rep);
+  const now = today(), r = fairPeriod(rep.id, now);
   const t = L.totals(state.entries, r.from, r.to), p = r.prev && L.totals(state.entries, r.prev.from, r.prev.to);
   const span = `${L.fmtDate(r.from)} – ${L.fmtDate(r.to)}`;
-  const period = h('select', { onchange: (e) => {
-    rep.id = e.target.value;
-    if (rep.id === 'custom') { rep.from ||= r.from; rep.to ||= r.to; }
-    render();
-  } }, Object.entries(L.PERIODS).map(([k, v]) => h('option', { value: k }, v)));
-  period.value = rep.id;
+  const period = h('div', { class: 'scroll-chips no-print', role: 'group', 'aria-label': 'Period' }, Object.entries(SHORT_PERIODS).map(([k, v]) =>
+    h('button', { type: 'button', class: 'chip', 'data-period': k, 'aria-pressed': String(k === rep.id), onclick: () => {
+      rep.id = k;
+      if (k === 'custom') { rep.from ||= r.from; rep.to ||= r.to; }
+      render();
+    } }, v)));
+  requestAnimationFrame(() => period.querySelector('[aria-pressed=true]').scrollIntoView({ inline: 'center', block: 'nearest' }));
   const day = (k, label) => h('label', { class: 'field' }, label, h('input', { type: 'date', value: rep[k], max: now,
     onchange: (e) => { if (L.isDate(e.target.value) && e.target.value <= now) { rep[k] = e.target.value; render(); } } }));
   const left = t.income - t.expense - t.saving;
@@ -626,32 +774,46 @@ function reports() {
   const catCard = (title, type, cls) => {
     const list = L.byCategory(state.entries, r.from, r.to, type);
     if (!list.length) return null;
-    return h('div', { class: 'card' }, h('h2', {}, title), h('div', { class: 'cats' }, list.map((c) => {
+    return h('div', { class: 'card' }, h('div', {}, h('h2', {}, title), h('p', { class: 'muted no-print' }, 'Tap one to see its entries.')), h('div', { class: 'cats' }, list.map((c) => {
       const bar = h('div', { class: 'bar ' + cls });
       bar.style.width = (c.amount / list[0].amount) * 100 + '%';
       const tipOn = (ev) => { const b = ev.currentTarget.getBoundingClientRect();
         showTip(b.left + b.width / 2, b.top, c.category, [[cash(c.amount), `${Math.round(c.share * 100)}% · ${c.count} ${c.count === 1 ? 'entry' : 'entries'}`, cls]]); };
-      return h('button', { type: 'button', class: 'cat', onpointerenter: tipOn, onfocus: tipOn, onclick: tipOn, onpointerleave: (e) => e.pointerType === 'mouse' && hideTip(), onblur: hideTip },
-        h('span', { class: 'line' }, h('span', {}, `${emojiFor(c.category)} ${c.category}`), h('b', {}, cash(c.amount))), bar);
+      return h('button', { type: 'button', class: 'cat', onpointerenter: (e) => e.pointerType === 'mouse' && tipOn(e), onfocus: (e) => e.currentTarget.matches(':focus-visible') && tipOn(e), onclick: () => { hideTip(); categoryDialog(c.category, type, r); }, onpointerleave: (e) => e.pointerType === 'mouse' && hideTip(), onblur: hideTip },
+        h('span', { class: 'line' }, h('span', {}, `${emojiFor(c.category)} ${c.category}`, h('small', {}, ` ${Math.round(c.share * 100)}%`)), h('b', {}, cash(c.amount))), bar);
     })), asTable(['Category', 'Entries', 'Share', 'Amount'], list.map((c) => [c.category, c.count, Math.round(c.share * 100) + '%', cash(c.amount)]),
       ['Total', list.reduce((s, c) => s + c.count, 0), '100%', cash(list.reduce((s, c) => s + c.amount, 0))]));
   };
 
   const opening = L.balance(state, L.addDays(r.from, -1)), closing = L.balance(state, r.to);
+  const due = L.owedTotals(L.people(state, r.to));
+  const ends = L.buckets([], r.from, r.to).map((b) => ({ name: b.kind === 'day' ? shortDate(b.end) : b.kind === 'year' ? bucketName(b) : L.fmtDate(b.end, b.kind === 'week' ? { day: 'numeric', month: 'short' } : { month: 'short' }), long: L.fmtDate(b.end), value: L.balance(state, b.end) }));
+  let worth = null;
+  if (ends.length > 1 && state.entries.length) {
+    const host = h('div', { class: 'chart' });
+    lineChart(host, ends, state.currency, cash, 'Money I had');
+    worth = h('div', { class: 'card' }, h('h2', {}, 'Money I had'), host, asTable(['Date', 'Money'], ends.map((d) => [d.long, cash(d.value)])));
+  }
+  const kept = t.income ? Math.round((1 - t.expense / t.income) * 100) : null;
   const line = (label, k) => [label, cash(L.TYPES[k].cash * t[k], { sign: true })];
   const folk = L.people(state, r.to).filter((q) => q.owes);
   const any = state.entries.some((e) => L.inRange(e, r.from, r.to));
   return [
     h('div', { class: 'top' }, h('h1', {}, 'Reports')),
-    h('div', { class: 'row no-print' }, h('label', { class: 'field' }, 'Period', period), rep.id === 'custom' && [day('from', 'From'), day('to', 'To')]),
+    period, rep.id === 'custom' && h('div', { class: 'row no-print' }, day('from', 'From'), day('to', 'To')),
     h('p', { class: 'muted' }, span),
+    flowCard(t),
     h('div', { class: 'tiles' },
       tile('Spent', cash(t.expense), p && change(t.expense, p.expense, versus)), tile('Income', cash(t.income), p && change(t.income, p.income, versus)),
-      tile('Savings', cash(t.saving), 'Chitty, SIP and other'),
-      tile(left < 0 ? 'Short by' : 'Left over', cash(Math.abs(left)), 'Income minus spending and savings'),
-      tile('Spent per day', cash(Math.round(t.expense / L.daysBetween(r.from, r.to) / L.UNIT) * L.UNIT), 'Average')),
+      tile('Spent per day', cash(Math.round(t.expense / L.daysBetween(r.from, r.to) / L.UNIT) * L.UNIT), 'Average'),
+      kept != null && tile('Income not spent', kept + '%', kept < 0 ? 'Spent more than income' : 'Savings and left over')),
     !any && h('div', { class: 'card empty' }, 'No entries in this period, so there are no charts to show.'),
-    catCard('Where my money went', 'expense', 'c-spent'), charts, catCard('Where my savings went', 'saving', 'c-saving'), catCard('Where my income came from', 'income', 'c-income'),
+    quickFacts(r),
+    catCard('Where my money went', 'expense', 'c-spent'), charts, worth, catCard('Where my savings went', 'saving', 'c-saving'), catCard('Where my income came from', 'income', 'c-income'),
+    h('div', { class: 'card' }, h('h2', {}, `My money on ${L.fmtDate(r.to)}`), h('div', { class: 'lines sum' },
+      [['Money I had', cash(closing)], ['To get from people', cash(due.toMe, { sign: true })], ['To give to people', cash(-due.byMe, { sign: true })], ['If all is settled', cash(closing + due.toMe - due.byMe)]]
+        .map(([n, v]) => h('div', {}, h('span', {}, n), h('b', {}, v)))),
+      h('p', { class: 'muted' }, `Lent and borrowed difference: ${cash(due.toMe - due.byMe, { sign: true })}`)),
     h('div', { class: 'card' }, h('h2', {}, 'Full report'),
       table(['Item', 'Amount'], [['Balance at start', cash(opening)], line('Income', 'income'), line('Spent', 'expense'), line('Put in savings', 'saving'),
         line('Taken from savings', 'unsaved'), line('Lent', 'lent'),
@@ -729,6 +891,9 @@ function settings() {
       h('p', { class: 'muted' }, (state.lastBackup ? `Last backup: ${L.fmtDate(state.lastBackup)}. ` : 'No backup yet. ') + 'The file is not locked, so keep it private.'),
       btn('Back up now', backup, 'main'), btn('Restore from a file', () => pick.click()), pick,
       btn('All entries as Excel file (CSV)', () => giveFile(`my-money-${today()}.csv`, 'text/csv', L.toCSV(state)))),
+    /Android/.test(navigator.userAgent) && h('div', { class: 'card' }, h('h2', {}, 'Home screen widget'),
+      h('p', { class: 'muted' }, 'A small extra app that puts Food, Travel and other buttons on your home screen. Tap one to add an expense.'),
+      h('a', { class: 'btn', href: 'widget/my-money-widget.apk', download: 'my-money-widget.apk' }, 'Download the widget')),
     h('div', { class: 'card' }, h('h2', {}, 'Spending limit'),
       h('label', { class: 'field' }, 'Most I want to spend in a month', limit), h('p', { class: 'muted' }, 'Savings and lent money do not count.'), btn('Save limit', saveLimit)),
     h('div', { class: 'card' }, h('h2', {}, 'My categories'),
@@ -747,7 +912,7 @@ function settings() {
 
 // ---------- navigation ----------
 const TABS = [['home', 'Home'], ['people', 'People'], ['add', 'Add'], ['history', 'History'], ['reports', 'Reports']];
-const SCREENS = { home, people: peopleScreen, history: historyScreen, reports, settings, payments };
+const SCREENS = { home, people: peopleScreen, history: historyScreen, reports, settings, payments, forecast: forecastScreen };
 let shown = null, updateReady = null;
 function render() {
   hideTip();
@@ -756,10 +921,10 @@ function render() {
   if (name === 'person') { let key = ''; try { key = decodeURIComponent(arg ?? ''); } catch {} view = personScreen(key); }
   else view = (SCREENS[name] ?? home)();
   document.getElementById('view').replaceChildren(...view.flat().filter(Boolean));
-  const tab = { person: 'people', settings: 'home', payments: 'home' }[name] ?? (SCREENS[name] ? name : 'home');
+  const tab = { person: 'people', settings: 'home', payments: 'home', forecast: 'home' }[name] ?? (SCREENS[name] ? name : 'home');
   document.getElementById('nav').replaceChildren(h('div', {}, TABS.map(([id, label]) => id === 'add'
-    ? h('button', { class: 'add', type: 'button', 'aria-label': 'Add entry', onclick: () => entryForm() }, h('span', {}, icon('add')))
-    : h('button', { type: 'button', 'aria-current': id === tab && 'page', onclick: () => go(id) }, icon(id), label))));
+    ? h('button', { class: 'add', type: 'button', 'aria-label': 'Add entry', onclick: () => quickAdd() }, h('span', {}, icon('add')))
+    : h('button', { type: 'button', 'aria-current': id === tab && 'page', onclick: () => go(id) }, h('span', {}, icon(id)), label))));
   if (shown !== route) scrollTo(0, 0);
   shown = route;
 }
@@ -778,6 +943,14 @@ async function watchUpdates() {
   reg.addEventListener('updatefound', () => { const next = reg.installing; next?.addEventListener('statechange', () => { if (next.state === 'installed') offer(); }); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
 }
+// The widget and the icon menu open the app with ?add=expense&cat=Food
+function openLink() {
+  const q = new URLSearchParams(location.search), type = q.get('add'), cat = q.get('cat');
+  if (!type) return;
+  history.replaceState(null, '', location.pathname + location.hash); // so a refresh does not open it again
+  if (type === 'expense') quickAdd([...Object.keys(EXPENSE), ...state.cats.expense].includes(cat) ? cat : null);
+  else if (['income', 'saving', 'lent', 'borrowed'].includes(type)) entryForm({ type });
+}
 addEventListener('hashchange', render);
 let openedOn = today();
 document.addEventListener('visibilitychange', () => { // the app may stay open past midnight
@@ -785,5 +958,6 @@ document.addEventListener('visibilitychange', () => { // the app may stay open p
 });
 render();
 catchUp();
+openLink();
 navigator.storage?.persist?.(); // ask the browser not to clear the data by itself
 watchUpdates();

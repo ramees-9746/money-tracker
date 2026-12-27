@@ -3,3 +3,6 @@ my-money-*.txt
 my-money-*.json
 my-money-*.csv
 node_modules/
+widget/out/
+widget/signing/
+*.idsig

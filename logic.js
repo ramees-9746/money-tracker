@@ -33,7 +33,7 @@ export const newState = () => ({
   limit: null, // monthly spending limit
   cats: { expense: [], income: [] }, // my own categories
   people: [], // { id, name, phone, note, due }   due: agreed return date or null
-  rules: [],  // monthly payments: { id, name, category, amount, day, next, left, ask, paused }
+  rules: [],  // monthly money: { id, name, category, amount, day, next, left, ask, paused, income }
   entries: [], lastBackup: null, snoozeUntil: null,
 });
 
@@ -173,7 +173,7 @@ export function resume(r, today) { // months missed while paused are not added
   return { ...r, paused: false, next };
 }
 // The id holds the due date, so the same payment can never be added twice.
-export const ruleEntry = (r) => ({ id: `${r.id}@${r.next}`, type: isSaving(r.category) ? 'saving' : 'expense', category: r.category, amount: r.amount,
+export const ruleEntry = (r) => ({ id: `${r.id}@${r.next}`, type: r.income ? 'income' : isSaving(r.category) ? 'saving' : 'expense', category: r.category, amount: r.amount,
   date: r.next, note: r.name, rule: r.id, created: Date.now() });
 export function runRules(state, today) {
   const ids = new Set(state.entries.map((e) => e.id)), added = [];
@@ -191,6 +191,76 @@ export function countDue(r, today) {
   let n = 0;
   while (isDue(r, today)) { r = afterPaid(r); n++; }
   return n;
+}
+
+// ---------- quick entry ----------
+const USUAL = ['Food', 'Groceries', 'Travel', 'Fuel', 'Shopping', 'Bills', 'Health', 'Fun', 'Family', 'Other'];
+export function topCategories(state, today, count) { // what I used most in the last 60 days, then the usual ones
+  const used = new Map(), from = addDays(today, -60);
+  for (const e of state.entries) if (e.type === 'expense' && !e.rule && e.date >= from) used.set(e.category, (used.get(e.category) ?? 0) + 1);
+  return [...new Set([...[...used].sort((a, b) => b[1] - a[1]).map(([c]) => c), ...USUAL])].slice(0, count);
+}
+
+// ---------- forecast ----------
+const ONCE_A_MONTH = ['Rent', 'Bills', 'EMI', 'Insurance', 'Education'];
+const NOT_REGULAR = ['Gift', 'Other income'];
+const whole = (v) => Math.round(v / UNIT) * UNIT;
+
+// My habits from up to 90 days. Everyday spending is an amount per day. Rent, salary and similar
+// come once a month, so they are an amount per month. Monthly payments are left out: their dates are known.
+export function habits(state, today) {
+  const own = state.entries.filter((e) => ['expense', 'income', 'saving'].includes(e.type) && !e.rule);
+  const none = { expense: 0, income: 0, saving: 0 };
+  if (!own.length) return { days: 0, ready: false, early: true, perDay: 0, monthly: none, thisMonth: none };
+  const first = own.reduce((m, e) => (e.date < m ? e.date : m), today), limit = addDays(today, -89);
+  const from = first > limit ? first : limit, days = daysBetween(from, today);
+  const ruled = new Set(state.rules.filter(isActive).map((r) => r.category));
+  const everyday = (e) => e.type === 'expense' && !ONCE_A_MONTH.includes(e.category);
+  const lumps = own.filter((e) => !everyday(e) && !ruled.has(e.category) && !NOT_REGULAR.includes(e.category));
+  const sum = (list, a, b) => list.reduce((s, e) => (inRange(e, a, b) ? s + e.amount : s), 0);
+
+  const full = [1, 2, 3].map((n) => addMonths(monthStart(today), -n)).filter((m) => first <= addDays(m, 6));
+  const monthly = {}, thisMonth = {}, ready = days >= 7;
+  for (const type of Object.keys(none)) {
+    const list = lumps.filter((e) => e.type === type);
+    thisMonth[type] = sum(list, monthStart(today), today);
+    monthly[type] = !ready ? 0 : whole(full.length ? full.reduce((s, m) => s + sum(list, m, monthEnd(m)), 0) / full.length
+      : sum(list, from, today) / Math.max(1, days / 30));
+  }
+  return { days, ready, early: days < 30, perDay: ready ? whole(sum(own.filter(everyday), from, today) / days) : 0, monthly, thisMonth };
+}
+
+// Month-end balances from now on. Money people owe me is not counted, because it may come late.
+export function forecast(state, today, months = 6) {
+  const habit = habits(state, today), folk = people(state);
+  let rules = state.rules.filter(isActive), have = balance(state), monthSpend = 0, prev = today;
+  const points = [];
+  for (let i = 0; i < months; i++) {
+    const end = monthEnd(addMonths(monthStart(today), i)), p = { date: end, planned: 0, plannedIn: 0, daily: 0, usual: 0, usualIn: 0, give: 0 };
+    let plannedSpend = 0;
+    rules = rules.map((r) => {
+      while (isDue(r, end)) {
+        if (r.income) p.plannedIn += r.amount; else p.planned += r.amount;
+        if (!r.income && !isSaving(r.category)) plannedSpend += r.amount;
+        r = afterPaid(r);
+      }
+      return r;
+    });
+    const rest = (type) => (i ? habit.monthly[type] : Math.max(0, habit.monthly[type] - habit.thisMonth[type]));
+    p.daily = habit.perDay * (i ? Number(end.slice(8)) : daysBetween(today, end) - 1);
+    p.usual = rest('expense') + rest('saving');
+    p.usualIn = rest('income');
+    for (const q of folk) if (q.owes < 0 && q.due && q.due <= end && (i === 0 || q.due > prev)) p.give -= q.owes;
+    p.in = p.plannedIn + p.usualIn;
+    p.out = p.planned + p.daily + p.usual + p.give;
+    have += p.in - p.out;
+    p.balance = have;
+    points.push(p);
+    if (i === 0) monthSpend = totals(state.entries, monthStart(today), today).expense + plannedSpend + p.daily + rest('expense');
+    prev = end;
+  }
+  return { habit, points, monthSpend, low: points.find((p) => p.balance < 0) ?? null,
+    known: habit.ready || state.rules.some(isActive), hasIncome: points.some((p) => p.in > 0) };
 }
 
 // ---------- report periods ----------
@@ -282,7 +352,7 @@ export function readBackup(text) {
     if (!ok) throw damaged('monthly payment', i);
     ruleIds.add(r.id);
     return { id: r.id, name: r.name, category: r.category, amount: r.amount, day: r.day, next: r.next, left: r.left,
-      ask: r.ask === true, paused: r.paused === true };
+      ask: r.ask === true, paused: r.paused === true, income: r.income === true };
   });
   const ids = new Set();
   const entries = list.map(moveToSavings).map((e, i) => {
