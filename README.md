@@ -25,7 +25,11 @@ Start entering data only after installing. On iPhone, the installed app and Safa
 
 - **+** or a category on Home opens **Quick expense**: amount, category, save.
 - Hold the app icon for **Add expense**, **Add income**, **I lent** and **I borrowed** (Android).
-- **Widget (Android):** Settings > Home screen widget. It is a tiny extra app with no permissions that opens the right form.
+- **Widget (Android):** Settings > Home screen widget. A tiny extra app with no permissions. Tap Food, type the amount, save: My Money
+  does not open. Amounts used before are one tap. Lent and borrowed need a person, so they open the app.
+  The widget cannot write into My Money while it is closed, so new entries wait ("3 new") until you tap **Open** on the widget.
+  They travel in the link after `#in=`. That part is never sent to a website, but Chrome may keep the link in its history on the phone (and in your Google account if history sync is on).
+  Uninstalling the widget app deletes entries that were not brought in yet.
 
 ## Forecast
 

@@ -92,11 +92,11 @@ function openDialog(form, label) {
   d.showModal();
   return d;
 }
-function confirmBox(title, text, okLabel) {
+function confirmBox(title, text, okLabel, look = 'bad') {
   return new Promise((done) => {
     let ok = false;
     const d = openDialog(h('form', { onsubmit: (e) => e.preventDefault() }, h('h2', {}, title), h('p', {}, text),
-      h('div', { class: 'row' }, btn('Cancel', () => d.close()), btn(okLabel, () => { ok = true; d.close(); }, 'bad'))), title);
+      h('div', { class: 'row' }, btn('Cancel', () => d.close()), btn(okLabel, () => { ok = true; d.close(); }, look))), title);
     d.addEventListener('close', () => done(ok));
   });
 }
@@ -411,6 +411,32 @@ function catchUp() {
   if (!r.added.length || !save(r.state)) return false;
   toast(r.added.length === 1 ? `Added ${r.added[0].note}: ${cash(r.added[0].amount)}` : `Added ${r.added.length} monthly payments`);
   return true;
+}
+// Entries saved on the home screen widget come inside the link that opens the app: #in=...
+const WIDGET = KEY + '-widget'; // { key, seen } which widget I accepted, and the entries already taken
+async function takeWidget() {
+  const code = /^#in=([\w-]+)$/.exec(location.hash)?.[1];
+  if (!code) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  render();
+  if (damaged) return; // the widget sends them again later
+  let got = null, mem = { key: null, seen: [] };
+  try { got = L.readWidget(new TextDecoder().decode(Uint8Array.from(atob(code.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))), today()); } catch {}
+  if (!got) return toast('The widget entries could not be read.');
+  const memory = () => { try { const m = JSON.parse(localStorage.getItem(WIDGET)); if (Array.isArray(m?.seen)) mem = m; } catch {} };
+  memory();
+  let fresh = L.newFromWidget(state, got.entries, mem.seen);
+  if (!fresh.length) return;
+  const sum = (list) => `${list.length === 1 ? '1 entry' : list.length + ' entries'}, ${cash(list.reduce((n, e) => n + e.amount, 0))}`;
+  if (mem.key !== got.key) {
+    if (!await confirmBox('Add from the widget?', `${sum(fresh)}. Tap Add only if you saved this on your own home screen widget. I ask this once.`, 'Add', 'main')) return;
+    memory();
+    fresh = L.newFromWidget(state, got.entries, mem.seen); // something may have changed while the question was open
+  }
+  if (!fresh.length || !save({ ...state, entries: [...state.entries, ...fresh] })) return;
+  try { localStorage.setItem(WIDGET, JSON.stringify({ key: got.key, seen: [...mem.seen, ...fresh.map((e) => e.id)].slice(-3000) })); } catch {}
+  const ids = new Set(fresh.map((e) => e.id));
+  toast(`Added from the widget: ${fresh.length === 1 ? `${cash(fresh[0].amount)} ${fresh[0].category}` : sum(fresh)}`, 'Undo', () => save({ ...state, entries: state.entries.filter((e) => !ids.has(e.id)) }));
 }
 function ruleItem(r) {
   const sub = r.left === 0 ? 'Finished' : r.paused ? 'Paused' : `${L.fmtDate(r.next)}${r.left === null ? '' : ` · ${r.left} left`}`;
@@ -892,7 +918,7 @@ function settings() {
       btn('Back up now', backup, 'main'), btn('Restore from a file', () => pick.click()), pick,
       btn('All entries as Excel file (CSV)', () => giveFile(`my-money-${today()}.csv`, 'text/csv', L.toCSV(state)))),
     /Android/.test(navigator.userAgent) && h('div', { class: 'card' }, h('h2', {}, 'Home screen widget'),
-      h('p', { class: 'muted' }, 'A small extra app that puts Food, Travel and other buttons on your home screen. Tap one to add an expense.'),
+      h('p', { class: 'muted' }, 'Save an expense on the home screen, without opening My Money. Tap Open on the widget to bring the new entries in here.'),
       h('a', { class: 'btn', href: 'widget/my-money-widget.apk', download: 'my-money-widget.apk' }, 'Download the widget')),
     h('div', { class: 'card' }, h('h2', {}, 'Spending limit'),
       h('label', { class: 'field' }, 'Most I want to spend in a month', limit), h('p', { class: 'muted' }, 'Savings and lent money do not count.'), btn('Save limit', saveLimit)),
@@ -948,16 +974,18 @@ function openLink() {
   const q = new URLSearchParams(location.search), type = q.get('add'), cat = q.get('cat');
   if (!type) return;
   history.replaceState(null, '', location.pathname + location.hash); // so a refresh does not open it again
-  if (type === 'expense') quickAdd([...Object.keys(EXPENSE), ...state.cats.expense].includes(cat) ? cat : null);
+  const amount = q.get('amount'); // from "Other date or a note" on the widget
+  if (amount !== null && (type === 'expense' || type === 'income')) entryForm({ type, amount: L.parseAmount(amount) ? amount : '', category: [...Object.keys(CATEGORIES[type]), ...state.cats[type]].includes(cat) ? cat : null });
+  else if (type === 'expense') quickAdd([...Object.keys(EXPENSE), ...state.cats.expense].includes(cat) ? cat : null);
   else if (['income', 'saving', 'lent', 'borrowed'].includes(type)) entryForm({ type });
 }
-addEventListener('hashchange', render);
+addEventListener('hashchange', () => { if (location.hash.startsWith('#in=')) takeWidget(); else render(); });
 let openedOn = today();
 document.addEventListener('visibilitychange', () => { // the app may stay open past midnight
   if (!document.hidden && today() !== openedOn) { openedOn = today(); hist.month = null; if (!catchUp()) render(); }
 });
 render();
 catchUp();
-openLink();
+takeWidget().then(openLink);
 navigator.storage?.persist?.(); // ask the browser not to clear the data by itself
 watchUpdates();

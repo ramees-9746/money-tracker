@@ -199,3 +199,21 @@ test('csv is safe to open in Excel', () => {
   const csv = L.toCSV(st([e('expense', 5, '2026-01-01', { note: '=1+1, "x"' })]));
   assert.match(csv, /2026-01-01,Expense,Food,,"'=1\+1, ""x""",-5$/);
 });
+
+test('entries from the widget are checked, and added only once', () => {
+  const id = (n) => 'w' + String(n).padStart(16, '0'), key = id(9);
+  const line = (n, type, amount, date, cat) => [id(n), type, amount, date, 1000 + n, cat].join('|');
+  const got = L.readWidget([key, line(1, 'expense', 120500, '2026-12-20', 'Food'), line(2, 'income', 5000, '2026-12-28', 'Gift'),
+    line(3, 'lent', 5000, '2026-12-20', 'Food'), line(4, 'expense', -5, '2026-12-20', 'Food'), line(5, 'expense', '1e5', '2026-12-20', 'Food'),
+    line(6, 'expense', 5000, '2026-13-20', 'Food'), line(7, 'expense', 5000, '2026-12-20', ''), line(8, 'expense', 5000, '2026-12-20', 'Food|x'), ''].join('\n'), '2026-12-27');
+  assert.deepEqual(got.entries.map((x) => x.id), [id(1), id(2)]);
+  assert.equal(got.entries[1].date, '2026-12-27'); // never in the future
+  const s = L.newState();
+  assert.equal(L.newFromWidget(s, got.entries, []).length, 2);
+  assert.deepEqual(L.newFromWidget(s, got.entries, [id(1)]).map((x) => x.id), [id(2)]); // deleted by me: stays deleted
+  assert.equal(L.newFromWidget({ ...s, entries: got.entries }, got.entries, []).length, 0);
+  assert.equal(L.newFromWidget(s, [got.entries[0], got.entries[0]], []).length, 1);
+  const after = { ...s, entries: got.entries };
+  assert.deepEqual(L.readBackup(JSON.stringify(after)).entries.map((x) => x.amount), [120500, 5000]); // backup still reads it
+  assert.equal(L.readWidget('hello', '2026-12-27'), null);
+});

@@ -187,6 +187,25 @@ export function runRules(state, today) {
   });
   return { state: { ...state, rules, entries: [...state.entries, ...added] }, added };
 }
+// ---------- entries saved on the home screen widget ----------
+// Text from the widget's link: its key, then one line per entry: id|type|amount|date|created|category
+export function readWidget(text, today) {
+  const [key, ...lines] = text.split('\n');
+  if (!/^w[0-9a-f]{16}$/.test(key) || lines.length > 500) return null;
+  const entries = lines.map((line) => {
+    const [id, type, amount, date, created, category, extra] = line.split('|');
+    const ok = extra === undefined && /^w[0-9a-f]{16}$/.test(id) && (type === 'expense' || type === 'income') && /^[1-9]\d*$/.test(amount) && Number(amount) <= MAX_AMOUNT
+      && isDate(date) && date >= '2000-01-01' && /^\d{1,15}$/.test(created) && category && category.length <= 24 && cleanName(category) === category;
+    return ok && { id, created: Number(created), type, category, amount: Number(amount), date: date > today ? today : date, note: '' };
+  }).filter(Boolean);
+  return { key, entries };
+}
+// The widget sends its last weeks each time. seen: ids taken before, also ones I deleted later.
+export function newFromWidget(state, entries, seen) {
+  const known = new Set([...seen, ...state.entries.map((e) => e.id)]);
+  return entries.filter((e) => !known.has(e.id) && known.add(e.id));
+}
+
 export function countDue(r, today) {
   let n = 0;
   while (isDue(r, today)) { r = afterPaid(r); n++; }

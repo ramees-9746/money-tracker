@@ -8,13 +8,13 @@
         <TextView android:id="@+id/food" style="@style/Cell" android:text="🍽️\nFood" />
         <TextView android:id="@+id/groceries" style="@style/Cell" android:text="🛒\nGrocery" />
         <TextView android:id="@+id/travel" style="@style/Cell" android:text="🚌\nTravel" />
-        <TextView android:id="@+id/fuel" style="@style/Cell" android:text="⛽\nFuel" />
+        <TextView android:id="@+id/open" style="@style/Cell" android:text="📊\nOpen" />
     </LinearLayout>
     <LinearLayout android:id="@+id/second" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:visibility="gone">
+        <TextView android:id="@+id/fuel" style="@style/Cell" android:text="⛽\nFuel" />
         <TextView android:id="@+id/shopping" style="@style/Cell" android:text="🛍️\nShopping" />
         <TextView android:id="@+id/bills" style="@style/Cell" android:text="🧾\nBills" />
         <TextView android:id="@+id/income" style="@style/Cell" android:text="💰\nIncome" />
         <TextView android:id="@+id/lent" style="@style/Cell" android:text="↗\nLent" />
-        <TextView android:id="@+id/open" style="@style/Cell" android:text="📊\nOpen" />
     </LinearLayout>
 </LinearLayout>
