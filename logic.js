@@ -174,6 +174,14 @@ export function resume(r, today) { // months missed while paused are not added
   while (next < today) next = nextMonth(next, r.day);
   return { ...r, paused: false, next };
 }
+// How far an EMI or chitty is: 3 of 20. before: payments made before this app.
+export function progress(state, r) {
+  if (r.left === null) return null;
+  const here = state.entries.filter((e) => e.rule === r.id), paid = (r.before ?? 0) + here.length, total = paid + r.left;
+  let ends = r.left ? r.next : null;
+  for (let i = 1; i < r.left; i++) ends = nextMonth(ends, r.day);
+  return { paid, total, share: total ? paid / total : 0, ends, paidAmount: here.reduce((s, e) => s + e.amount, 0) + (r.before ?? 0) * r.amount, leftAmount: r.left * r.amount };
+}
 // The id holds the due date, so the same payment can never be added twice.
 export const ruleEntry = (r) => ({ id: `${r.id}@${r.next}`, type: r.income ? 'income' : saves(r) ? 'saving' : 'expense', category: r.category, amount: r.amount,
   date: r.next, note: r.name, rule: r.id, created: Date.now() });
@@ -397,7 +405,7 @@ export function readBackup(text) {
     if (!ok) throw damaged('monthly payment', i);
     ruleIds.add(r.id);
     return { id: r.id, name: r.name, category: r.category, amount: r.amount, day: r.day, next: r.next, left: r.left,
-      ask: r.ask === true, paused: r.paused === true, income: r.income === true, ...(r.saving === true && { saving: true }) };
+      ask: r.ask === true, paused: r.paused === true, income: r.income === true, ...(r.saving === true && { saving: true }), ...(Number.isInteger(r.before) && r.before > 0 && r.before <= 999 && { before: r.before }) };
   });
   const ids = new Set();
   const entries = list.map(moveToSavings).map((e, i) => {

@@ -30,10 +30,12 @@ Start entering data only after installing. On iPhone, the installed app and Safa
 ## Android app
 
 `android/` puts the same app in an Android app (Android 11 or newer). It works without internet and has no internet permission.
+It also never asks for SMS, notification or accessibility access: Play Protect blocks downloaded apps that do, and bank apps may refuse to run beside them.
 
 - **Get it:** in the web app on the phone, Settings > Android app. It installs over the older widget app.
 - **Move the data:** Settings > Android app > **Move my data**, then choose My Money. The web app keeps its own copy, so remove it when all is well.
 - **Widget:** tap Food, type the amount, save. The entry is in My Money the next time it opens, with nothing more to tap.
+  The last button shows what you spent today (Settings can hide it).
 - **Auto backup:** copies in Download > My Money after every change, and Android's own Google backup if it is on in the phone settings.
 - **Daily reminder** and **App lock** (fingerprint or phone PIN) are in Settings, both off at first.
 - **New version:** Settings > Look for a new version. Install it over the old one and the data stays.
@@ -51,6 +53,9 @@ or bills once a month. Money people owe you is not counted, because it may come 
 Home > Monthly payments: add a chitty, SIP, EMI or rent once. **Add by itself** adds a fixed amount on its date.
 **Ask me first** lets you check the amount each month. A web app cannot run while closed, so due payments are
 added, with their correct dates, the next time you open it.
+
+With **Payments left** filled in, an EMI or chitty shows how far it is, like "3 of 20 paid, till Aug 2028". Payments made before
+this app go in **Paid before this app**. On the first days of a month, Home shows a summary of the month before.
 
 ## Keeping it correct
 

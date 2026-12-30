@@ -35,6 +35,8 @@ final class Copies {
         next = WORKER.schedule(() -> write(app), seconds, TimeUnit.SECONDS);
     }
 
+    static void later(Runnable job) { WORKER.execute(job); }
+
     static String[] names(LocalDate d) {
         return new String[] {
             "my-money-auto-" + d.getDayOfWeek().getValue() + "-" + d.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + ".txt",

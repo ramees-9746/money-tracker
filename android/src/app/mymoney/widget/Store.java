@@ -2,6 +2,8 @@ package app.mymoney.widget;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.icu.text.NumberFormat;
+import android.icu.util.Currency;
 import android.util.AtomicFile;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -12,7 +14,10 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -40,6 +45,7 @@ final class Store {
             out = f.startWrite();
             out.write(b);
             f.finishWrite(out);
+            QuickWidget.refreshSoon(c);
             return f.getBaseFile().length() == b.length;
         } catch (IOException e) {
             if (out != null) f.failWrite(out);
@@ -54,6 +60,33 @@ final class Store {
             for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
             return out;
         } catch (JSONException | IllegalStateException e) { return Collections.emptyList(); }
+    }
+
+    /** What I spent today, also from entries the My Money screen has not taken yet. Ready to show, like ₹1,250. */
+    static String spentToday(Context c) {
+        long sum = 0;
+        String today = LocalDate.now().toString(), currency = "INR";
+        Set<String> known = new HashSet<>();
+        try {
+            String text = load(c);
+            if (!text.isEmpty()) {
+                JSONObject data = new JSONObject(text);
+                currency = data.optString("currency", "INR");
+                JSONArray list = data.getJSONArray("entries");
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject e = list.getJSONObject(i);
+                    if (!today.equals(e.optString("date"))) continue;
+                    known.add(e.optString("id"));
+                    if ("expense".equals(e.optString("type"))) sum += e.getLong("amount");
+                }
+            }
+        } catch (JSONException | IllegalStateException e) { return null; }
+        for (Entries.Entry e : read(c).list) if (!e.sent && e.type.equals("expense") && e.date.equals(today) && !known.contains(e.id)) sum += e.amount;
+        NumberFormat f = NumberFormat.getCurrencyInstance(currency.equals("INR") ? new Locale("en", "IN") : Locale.ENGLISH);
+        try { f.setCurrency(Currency.getInstance(currency)); } catch (IllegalArgumentException e) { return null; }
+        f.setMinimumFractionDigits(0);
+        f.setMaximumFractionDigits(0);
+        return f.format(Math.round(sum / 1000.0));
     }
 
     // ---------- settings: only for this phone, not in any backup ----------
@@ -73,7 +106,11 @@ final class Store {
     static synchronized Entries read(Context c) { return Entries.read(file(c).getString("list", "")); }
 
     // commit, not apply: "Saved" is shown only when it is really on the phone
-    private static boolean write(Context c, Entries all) { return file(c).edit().putString("list", all.write()).commit(); }
+    private static boolean write(Context c, Entries all) {
+        boolean ok = file(c).edit().putString("list", all.write()).commit();
+        QuickWidget.refreshSoon(c);
+        return ok;
+    }
 
     /** Gives the id, or null when it could not be saved. */
     static synchronized String add(Context c, String type, String category, long amount) {

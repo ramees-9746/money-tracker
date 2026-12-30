@@ -328,11 +328,13 @@ function ruleForm(rule, income = false, category = null) {
   const hint = h('p', { class: 'muted', 'aria-live': 'polite' });
   const error = h('p', { class: 'error', role: 'alert', hidden: true });
   const fail = (text, el) => { error.textContent = text; error.hidden = false; el?.focus(); };
+  const before = h('input', { inputmode: 'numeric', autocomplete: 'off', placeholder: '0', value: rule?.before ?? '' });
+  const beforeValue = () => (/^\d{0,3}$/.test(before.value.trim()) ? Number(before.value) : NaN);
   const leftValue = () => (left.value.trim() === '' ? null : /^\d{1,3}$/.test(left.value.trim()) ? Number(left.value) : NaN);
   function read() {
     return { id: rule?.id ?? crypto.randomUUID(), name: L.cleanName(name.value) || d.category, category: d.category, amount: L.parseAmount(amount.value, digits),
       // keep day 31 when February shortened the date and I did not change it
-      day: rule && next.value === rule.next ? rule.day : Number(next.value.slice(8)), next: next.value, left: leftValue(), ask: d.ask, paused: rule?.paused ?? false, income: d.income, ...(!d.income && state.cats.saving.includes(d.category) && { saving: true }) };
+      day: rule && next.value === rule.next ? rule.day : Number(next.value.slice(8)), next: next.value, left: leftValue(), ask: d.ask, paused: rule?.paused ?? false, income: d.income, ...(beforeValue() > 0 && { before: beforeValue() }), ...(!d.income && state.cats.saving.includes(d.category) && { saving: true }) };
   }
   const oldest = L.addMonths(today(), -60);
   const dateOk = () => L.isDate(next.value) && next.value >= oldest;
@@ -353,6 +355,7 @@ function ruleForm(rule, income = false, category = null) {
     if (!r.amount) return fail('Enter an amount, like 5000.', amount);
     if (!r.category) return fail('Choose a category.', cats.firstChild);
     if (!dateOk()) return fail('Choose a payment date within the last 5 years or later.', next);
+    if (Number.isNaN(beforeValue())) return fail('Already paid must be a whole number, or empty.', before);
     if (Number.isNaN(r.left)) return fail('Payments left must be a whole number, or empty.', left);
     const rules = rule ? state.rules.map((x) => (x.id === rule.id ? r : x)) : [...state.rules, r];
     if (!save({ ...state, rules })) return;
@@ -366,13 +369,16 @@ function ruleForm(rule, income = false, category = null) {
     toast('Deleted. Payments already added are kept.', 'Undo', () => save({ ...state, rules: [...state.rules, rule] }));
   }
   const paid = rule ? state.entries.filter((e) => e.rule === rule.id) : [];
+  const done = rule && !rule.income && L.progress(state, rule), split2 = (...rows) => h('div', { class: 'lines' }, rows.map(([n, v]) => h('div', {}, h('span', {}, n), h('b', {}, v))));
   const title = `${rule ? 'Edit' : 'Add'} monthly ${d.income ? 'income' : 'payment'}`;
   const dlg = openDialog(h('form', { onsubmit: submit, novalidate: true },
     h('div', { class: 'top' }, h('h1', {}, title), iconBtn('close', 'Close', () => dlg.close())),
+    done && [h('p', { class: 'done' }, progressText(done)), progressBar(done), split2(['Paid', cash(done.paidAmount)], ['Left to pay', cash(done.leftAmount)])],
     rule && h('p', { class: 'muted' }, `${d.income ? 'Received' : 'Paid'} ${paid.length} ${paid.length === 1 ? 'time' : 'times'} in this app, ${cash(paid.reduce((s, e) => s + e.amount, 0))} in total. Changes here apply to future payments only.`),
     h('div', { class: 'amount' }, h('span', {}, L.currencySymbol(state.currency)), amount),
     h('div', { class: 'field' }, h('span', {}, 'Category'), cats), h('label', { class: 'field' }, 'Name', name),
     h('div', { class: 'row' }, h('label', { class: 'field' }, 'Next payment date', next), h('label', { class: 'field' }, 'Payments left', left)),
+    !d.income && h('label', { class: 'field' }, 'Paid before this app (how many)', before),
     mode, hint, error,
     h('div', { class: 'row actions' }, rule && btn('Delete', remove, 'bad'),
       rule && rule.left !== 0 && (rule.paused ? btn('Resume', change((x) => L.resume(x, today()), 'Resumed')) : btn('Pause', change((x) => ({ ...x, paused: true }), 'Paused'))),
@@ -424,11 +430,17 @@ function takeWaiting() {
   phone.taken(got.entries.map((e) => e.id).join('\n'));
 }
 function ruleItem(r) {
-  const sub = r.left === 0 ? 'Finished' : r.paused ? 'Paused' : `${L.fmtDate(r.next)}${r.left === null ? '' : ` · ${r.left} left`}`;
+  const p = L.progress(state, r), sub = r.left === 0 ? 'Finished' : r.paused ? 'Paused' : L.fmtDate(r.next);
   return h('button', { class: 'item', type: 'button', onclick: () => ruleForm(r) },
     h('span', { class: 'emoji', 'aria-hidden': 'true' }, emojiFor(r.category)),
-    h('span', { class: 'mid' }, h('span', {}, r.name), h('span', { class: 'muted' }, sub)),
+    h('span', { class: 'mid' }, h('span', {}, r.name), h('span', { class: 'muted' }, sub), p && [h('span', { class: 'muted' }, progressText(p)), progressBar(p, 'span')]),
     h('span', { class: 'amt' + (r.income ? ' in' : '') }, cash(r.income ? r.amount : -r.amount, { sign: true }), L.isActive(r) && h('small', {}, r.ask ? 'asks first' : 'automatic')));
+}
+const progressText = (p) => `${p.paid} of ${p.total} paid${p.ends ? ' · till ' + L.fmtDate(p.ends, { month: 'short', year: 'numeric' }) : ''}`;
+function progressBar(p, tag = 'div') {
+  const bar = h(tag, { class: 'fill' });
+  bar.style.width = p.share * 100 + '%';
+  return h(tag, { class: 'meter thin', 'aria-hidden': 'true' }, bar);
 }
 const byNext = (a, b) => a.next.localeCompare(b.next);
 function dueCards() {
@@ -442,6 +454,9 @@ function payments() {
   const on = state.rules.filter(L.isActive).sort(byNext), off = state.rules.filter((r) => !L.isActive(r));
   const goes = on.filter((r) => !r.income), comes = on.filter((r) => r.income);
   const sum = (list) => list.reduce((s, r) => s + r.amount, 0), kept = sum(goes.filter((r) => L.saves(r)));
+  const ending = goes.filter((r) => r.left), owe = (list) => list.reduce((s, r) => s + r.left * r.amount, 0);
+  const still = [['Loans and bills', owe(ending.filter((r) => !L.saves(r)))], ['Chitty and savings', owe(ending.filter(L.saves))]].filter(([, v]) => v);
+  const last = ending.map((r) => L.progress(state, r).ends).sort().at(-1);
   return [
     h('div', { class: 'top' }, iconBtn('back', 'Back to home', () => go('home')), h('h1', {}, 'Monthly payments'), h('span', { class: 'icon' })),
     h('div', { class: 'card hero' }, h('span', { class: 'muted' }, 'Going out every month'), h('b', {}, cash(sum(goes))), kept > 0 && h('span', { class: 'muted' }, `${cash(kept)} of this is savings`),
@@ -451,6 +466,8 @@ function payments() {
     on.length ? null : h('div', { class: 'card empty' }, 'Add your salary, chitty, SIP, EMI or rent once. The app then keeps track of it every month.'),
     comes.length > 0 && h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Coming in')), listCard(comes.map(ruleItem))),
     goes.length > 0 && h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Going out')), listCard(goes.map(ruleItem))),
+    still.length > 0 && section('Still to pay', null, null, h('div', { class: 'card' }, h('div', { class: 'lines' }, still.map(([n, v]) => h('div', {}, h('span', {}, n), h('b', {}, cash(v))))),
+      h('p', { class: 'muted' }, `The last one ends in ${L.fmtDate(last, { month: 'long', year: 'numeric' })}.`))),
     off.length > 0 && h('section', {}, h('div', { class: 'head' }, h('h2', {}, 'Paused or finished')), listCard(off.map(ruleItem))),
   ];
 }
@@ -519,6 +536,7 @@ function home() {
     movedOn() && h('div', { class: 'card' }, h('h2', {}, 'You moved to the Android app'), h('p', { class: 'muted' }, 'Add new entries there. What you add here stays here. When all is well there, remove this old app.'),
       btn('I still use this one', () => { localStorage.removeItem(MOVED); render(); })),
     !state.openingSet && openingCard(),
+    monthCard(now),
     section('Add expense', null, null, h('div', { class: 'card quick-cats' }, L.topCategories(state, now, 7).map((c) => quickCat(c, () => entryForm({ category: c }))), quickCat('Other type', () => entryForm(), '⋯'))),
     dueCards(),
     settleSoon.length > 0 && section('Time to settle', null, null, listCard(settleSoon.map(personItem))),
@@ -815,9 +833,9 @@ function historyScreen() {
 // ---------- reports ----------
 const rep = { id: 'month', from: '', to: '' };
 const SHORT_PERIODS = { month: 'This month', last: 'Last month', m3: '3 months', m6: '6 months', year: 'This year', all: 'All', custom: 'Dates' };
-function quickFacts(r) {
+function factLines(r) {
   const inside = state.entries.filter((e) => e.type === 'expense' && L.inRange(e, r.from, r.to));
-  if (!inside.length) return null;
+  if (!inside.length) return [];
   const now = L.byCategory(state.entries, r.from, r.to), big = inside.reduce((m, e) => (e.amount > m.amount ? e : m));
   const facts = [['🥇', `Most went to ${now[0].category}: ${cash(now[0].amount)}, ${Math.round(now[0].share * 100)}% of spending.`],
     ['💸', `Biggest expense: ${cash(big.amount)} for ${big.note || big.category} on ${shortDate(big.date)}.`]];
@@ -831,7 +849,25 @@ function quickFacts(r) {
   const first = state.entries.reduce((m, e) => (e.date < m ? e.date : m), r.to), from = first > r.from ? first : r.from;
   const free = L.daysBetween(from, r.to) - new Set(inside.filter((e) => e.date >= from).map((e) => e.date)).size;
   if (free > 0) facts.push(['🌿', `${free} ${free === 1 ? 'day' : 'days'} without any spending.`]);
-  return h('div', { class: 'card' }, h('h2', {}, 'Quick facts'), h('div', { class: 'facts' }, facts.map(([icon, text]) => h('div', {}, h('i', { 'aria-hidden': 'true' }, icon), h('span', {}, text)))));
+  return facts;
+}
+const factList = (facts) => h('div', { class: 'facts' }, facts.map(([icon, text]) => h('div', {}, h('i', { 'aria-hidden': 'true' }, icon), h('span', {}, text))));
+function quickFacts(r) {
+  const facts = factLines(r);
+  return facts.length ? h('div', { class: 'card' }, h('h2', {}, 'Quick facts'), factList(facts)) : null;
+}
+// The month that just ended, on Home for the first 10 days or until "Got it".
+const SEEN = KEY + '-summary';
+function monthCard(now) {
+  const r = fairPeriod('last', now), id = r.from.slice(0, 7);
+  if (now.slice(8) > '10' || localStorage.getItem(SEEN) === id) return null;
+  const t = L.totals(state.entries, r.from, r.to), p = r.prev && L.totals(state.entries, r.prev.from, r.prev.to);
+  if (!t.expense && !t.income && !t.saving) return null;
+  const left = t.income - t.expense - t.saving, versus = p && change(t.expense, p.expense, 'the month before');
+  return section(`${L.fmtDate(r.from, { month: 'long' })} summary`, null, null, h('div', { class: 'card' },
+    h('div', { class: 'tiles in-card' }, tile('Spent', cash(t.expense), versus), tile('Income', cash(t.income)), tile('Saved', cash(t.saving)), tile(left < 0 ? 'Short by' : 'Left over', cash(Math.abs(left)))),
+    factList(factLines(r).slice(0, 4)),
+    h('div', { class: 'row' }, btn('Got it', () => { localStorage.setItem(SEEN, id); render(); }), btn('Full report', () => { rep.id = 'last'; go('reports'); }, 'main'))));
 }
 function categoryDialog(category, type, r) {
   const list = L.newestFirst(state.entries).filter((e) => e.type === type && e.category === category && L.inRange(e, r.from, r.to));
@@ -980,7 +1016,8 @@ function phoneCards() {
       onOff('Remind me', '“Anything missed today?”', !!info.remind, (box) => setRemind(box.checked ? time.value || '21:00' : '')), info.remind && h('label', { class: 'field' }, 'Time', time)),
     h('div', { class: 'card' }, h('h2', {}, 'App lock'),
       onOff('Lock My Money', 'Opens with your fingerprint or the phone’s PIN. The widget still works.', info.lock, async (box) => { const on = box.checked; if (await ask(() => phone.setLock(on))) toast(on ? 'Lock is on' : 'Lock is off'); render(); })),
-    h('div', { class: 'card' }, h('h2', {}, 'Widget and app'), btn('Add the widget to the home screen', () => phone.addWidget()), btn('Look for a new version', () => phone.newVersion()), h('p', { class: 'muted' }, `This is version ${info.version}.`)),
+    h('div', { class: 'card' }, h('h2', {}, 'Widget and app'),
+      onOff('Today’s spending on the widget', 'Anyone who sees your home screen can see it.', info.today, (box) => phone.setToday(box.checked)), btn('Add the widget to the home screen', () => phone.addWidget()), btn('Look for a new version', () => phone.newVersion()), h('p', { class: 'muted' }, `This is version ${info.version}.`)),
   ];
 }
 const PARENT = { person: 'people', pot: 'savings' };

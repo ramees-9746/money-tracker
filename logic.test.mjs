@@ -256,3 +256,15 @@ test('savings: my own names, monthly payments and backup', () => {
   const old = L.readBackup(JSON.stringify(r.state)); assert.deepEqual([old.savings, old.cats.saving], [[], []]); assert.equal(L.savings(old).length, 1);
   assert.deepEqual(L.readBackup(JSON.stringify({ ...r.state, savings: [null, { name: ' ' }, { name: 'Gold', value: -5, before: 'x' }, { name: 'Gold' }] })).savings, [{ name: 'Gold', before: 0, goal: null, value: null, valueOn: null, valueAt: 0 }]);
 });
+
+test('progress of an EMI, with payments made before this app', () => {
+  const s = st([e('expense', 3500, '2026-12-05', { category: 'EMI', rule: 'b' }), e('expense', 100, '2026-12-05')]);
+  const r = { id: 'b', name: 'Bike', category: 'EMI', amount: 3500_000, day: 31, next: '2027-01-31', left: 3, ask: false, paused: false, income: false, before: 2 };
+  assert.deepEqual(L.progress(s, r), { paid: 3, total: 6, share: 0.5, ends: '2027-03-31', paidAmount: 10500_000, leftAmount: 10500_000 });
+  assert.equal(L.progress(s, { ...r, left: null }), null);
+  assert.deepEqual([L.progress(s, { ...r, left: 0 }).ends, L.progress(s, { ...r, left: 0 }).share], [null, 1]);
+  assert.equal(L.progress(st([]), { ...r, before: undefined, left: 0 }).share, 0);
+  s.rules = [r];
+  assert.equal(L.readBackup(JSON.stringify(s)).rules[0].before, 2);
+  s.rules = [{ ...r, before: -1 }]; assert.equal('before' in L.readBackup(JSON.stringify(s)).rules[0], false);
+});

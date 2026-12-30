@@ -26,12 +26,17 @@ final class Phone {
     @JavascriptInterface public String info() throws JSONException {
         SharedPreferences s = Store.settings(a);
         return new JSONObject().put("version", a.version()).put("lock", s.getBoolean("lock", false)).put("remind", s.getString("remind", ""))
-            .put("copies", s.getBoolean("copies", true)).put("lastCopy", s.getLong("lastCopy", 0)).put("copyFailed", s.getBoolean("copyFailed", false)).toString();
+            .put("today", s.getBoolean("today", true)).put("copies", s.getBoolean("copies", true)).put("lastCopy", s.getLong("lastCopy", 0)).put("copyFailed", s.getBoolean("copyFailed", false)).toString();
     }
 
     @JavascriptInterface public void setCopies(boolean on) {
         Store.settings(a).edit().putBoolean("copies", on).remove("copyFailed").commit();
         if (on) Copies.soon(a, 0);
+    }
+
+    @JavascriptInterface public void setToday(boolean on) {
+        Store.settings(a).edit().putBoolean("today", on).commit();
+        QuickWidget.refreshSoon(a);
     }
 
     // These answer later with phoneApp.done(result).

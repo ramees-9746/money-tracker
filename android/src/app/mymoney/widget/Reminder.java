@@ -17,6 +17,7 @@ public class Reminder extends BroadcastReceiver {
 
     @Override public void onReceive(Context c, Intent i) {
         if (FIRE.equals(i.getAction()) && !Store.settings(c).getString("remind", "").isEmpty()) show(c);
+        else QuickWidget.refreshSoon(c); // another day may have started
         schedule(c); // after a restart or a clock change, and for the next day
     }
 
