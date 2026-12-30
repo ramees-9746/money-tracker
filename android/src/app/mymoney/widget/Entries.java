@@ -1,8 +1,8 @@
 package app.mymoney.widget;
 
-import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -11,19 +11,19 @@ import java.util.Map;
 
 /**
  * The entries typed on the widget, one text line each. No Android code here, so it can be tested on a PC.
- * They are handed to My Money inside the link that opens it. That link gives no answer, so entries of the last
- * weeks are sent every time. My Money knows each one by its id and adds it only once.
+ * They wait here until the My Money screen opens and takes them. It knows each one by its id and adds it only once.
+ * Taken ones stay for a while, to offer their amounts again.
  */
 final class Entries {
     static final String[] EXPENSE = {"Food", "Groceries", "Travel", "Fuel", "Shopping", "Bills", "Health", "Fun", "Family", "Rent", "Education", "EMI", "Insurance", "Other"};
     static final String[] INCOME = {"Salary", "Business", "Freelance", "Gift", "Interest", "Other income"};
     private static final long DAY = 86400000L;
-    static final int SEND_AT_ONCE = 300; // My Money takes at most 500
+    static final int AT_ONCE = 300; // My Money takes at most 500
 
     static final class Entry {
         String id, type, date, category;
         long amount, created; // amount in 1/1000, as in My Money
-        boolean sent;
+        boolean sent; // My Money has it
 
         String line() { return id + "|" + type + "|" + amount + "|" + date + "|" + created + "|" + category; }
     }
@@ -65,20 +65,16 @@ final class Entries {
         return n;
     }
 
-    /** What goes in the next link: everything not sent yet, then the newest ones sent in the last 30 days. */
-    List<Entry> toSend(long now) {
-        List<Entry> out = new ArrayList<>();
-        for (Entry e : list) if (!e.sent && out.size() < SEND_AT_ONCE) out.add(e);
-        for (int i = list.size() - 1; i >= 0 && out.size() < SEND_AT_ONCE; i--) if (list.get(i).sent && list.get(i).created > now - 30 * DAY) out.add(list.get(i));
-        return out;
+    /** The entries My Money has not taken yet, as text. */
+    String waitingLines() {
+        StringBuilder s = new StringBuilder();
+        int n = 0;
+        for (Entry e : list) if (!e.sent && n++ < AT_ONCE) s.append(s.length() == 0 ? "" : "\n").append(e.line());
+        return s.toString();
     }
 
-    /** After the "#", because that part of a link is never sent to a website. */
-    static String link(String key, List<Entry> send) {
-        if (send.isEmpty()) return "";
-        StringBuilder s = new StringBuilder(key);
-        for (Entry e : send) s.append('\n').append(e.line());
-        return "#in=" + Base64.getUrlEncoder().withoutPadding().encodeToString(s.toString().getBytes(StandardCharsets.UTF_8));
+    void taken(List<String> ids) {
+        for (Entry e : list) if (ids.contains(e.id)) e.sent = true;
     }
 
     /** The last different amounts for a category, newest first. */
@@ -92,13 +88,20 @@ final class Entries {
     }
 
     /** Most used first, then the usual order. */
-    List<String> categories(String type) {
+    List<String> categories(String type, List<String> own) {
         List<String> out = new ArrayList<>();
         Collections.addAll(out, type.equals("income") ? INCOME : EXPENSE);
+        for (String name : own) if (!name.isEmpty() && name.length() <= 24 && name.indexOf('|') < 0 && name.indexOf('\n') < 0 && !out.contains(name)) out.add(name);
         Map<String, Integer> used = new HashMap<>();
         for (Entry e : list) if (e.type.equals(type)) used.merge(e.category, 1, Integer::sum);
         out.sort((a, b) -> used.getOrDefault(b, 0) - used.getOrDefault(a, 0));
         return out;
+    }
+
+    /** When the daily reminder comes next. time: "21:00" */
+    static LocalDateTime next(LocalDateTime now, String time) {
+        LocalDateTime t = now.toLocalDate().atTime(LocalTime.parse(time));
+        return t.isAfter(now) ? t : t.plusDays(1);
     }
 
     // ---------- the number keys ----------

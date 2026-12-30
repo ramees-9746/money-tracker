@@ -6,3 +6,5 @@ node_modules/
 widget/out/
 widget/signing/
 *.idsig
+android/out/
+android/signing/

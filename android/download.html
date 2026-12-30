@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Money for Android</title>
+<style>
+body { margin: 0; padding: 32px 20px; max-width: 460px; font: 17px/1.5 system-ui, sans-serif; color: #191919; background: #f3f5f2; }
+a { display: block; margin: 24px 0; padding: 16px; border-radius: 16px; background: #0d5442; color: #fff; text-align: center; font-weight: 650; text-decoration: none; }
+@media (prefers-color-scheme: dark) { body { color: #efefef; background: #101312; } }
+</style>
+</head>
+<body>
+<h1>My Money for Android</h1>
+<p id="state">The newest version is {{version}}.</p>
+<a href="my-money.apk" download>Download version {{version}}</a>
+<p>Open the downloaded file and tap <b>Update</b> or <b>Install</b>. Your data stays.</p>
+<script>
+const have = Number(new URLSearchParams(location.search).get('have'));
+if (have) document.getElementById('state').textContent = have >= {{version}} ? 'You have the newest version.' : 'You have version ' + have + '. Version {{version}} is ready.';
+</script>
+</body>
+</html>

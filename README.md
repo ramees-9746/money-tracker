@@ -25,11 +25,21 @@ Start entering data only after installing. On iPhone, the installed app and Safa
 
 - **+** or a category on Home opens the add form. **Save + next** keeps it open with the same date, to add several missed entries in a row.
 - Hold the app icon for **Add expense**, **Add income**, **I lent** and **I borrowed** (Android).
-- **Widget (Android):** Settings > Home screen widget. A tiny extra app with no permissions. Tap Food, type the amount, save: My Money
-  does not open. Amounts used before are one tap. Lent and borrowed need a person, so they open the app.
-  The widget cannot write into My Money while it is closed, so new entries wait ("3 new") until you tap **Open** on the widget.
-  They travel in the link after `#in=`. That part is never sent to a website, but Chrome may keep the link in its history on the phone (and in your Google account if history sync is on).
-  Uninstalling the widget app deletes entries that were not brought in yet.
+- **Widget:** comes with the Android app below.
+
+## Android app
+
+`android/` puts the same app in an Android app (Android 11 or newer). It works without internet and has no internet permission.
+
+- **Get it:** in the web app on the phone, Settings > Android app. It installs over the older widget app.
+- **Move the data:** Settings > Android app > **Move my data**, then choose My Money. The web app keeps its own copy, so remove it when all is well.
+- **Widget:** tap Food, type the amount, save. The entry is in My Money the next time it opens, with nothing more to tap.
+- **Auto backup:** copies in Download > My Money after every change, and Android's own Google backup if it is on in the phone settings.
+- **Daily reminder** and **App lock** (fingerprint or phone PIN) are in Settings, both off at first.
+- **New version:** Settings > Look for a new version. Install it over the old one and the data stays.
+
+Build it with `node android/build.mjs` after every change to the app files, and raise `versionCode` first.
+Keep `android/signing` safe and never upload it: updates need the same key.
 
 ## Forecast
 
@@ -80,7 +90,7 @@ Settings > **Restore from a file** brings it back, also on a new phone.
 | `charts.js` | Charts and tooltips |
 | `style.css` | Look, dark mode, print layout |
 | `sw.js` | Makes the app open without internet. If you add a new file, list it here |
-| `widget/` | The Android widget. Build with `node widget/build.mjs`. Keep `widget/signing` safe and never upload it: updates need the same key |
+| `android/` | The Android app: widget, backup, reminder and lock around the same app files |
 | `logic.test.mjs` | Tests for the money rules. Run `node --test` |
 
 **After changing any file, raise the number in `CACHE` at the top of `sw.js`** (for example `v4` to `v5`) before uploading.

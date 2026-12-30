@@ -2,6 +2,7 @@ import * as L from './logic.js';
 import { columnChart, lineChart, showTip, hideTip, bucketName } from './charts.js';
 
 const KEY = 'my-money';
+const phone = window.Phone ?? null; // set only inside the Android app (android/.../Phone.java): files, widget, reminder, lock
 const EXPENSE = { Food: '🍽️', Groceries: '🛒', Travel: '🚌', Fuel: '⛽', Bills: '🧾', Rent: '🏠', Shopping: '🛍️', Health: '💊',
   Education: '📚', Family: '👪', Fun: '🎬', EMI: '🏦', Insurance: '🛡️', Other: '📦' };
 const INCOME = { Salary: '💼', Business: '🏪', Freelance: '💻', Gift: '🎁', Interest: '🏦', 'Other income': '💰' };
@@ -18,7 +19,7 @@ let state = load();
 function load() {
   let raw = null;
   try {
-    raw = localStorage.getItem(KEY);
+    raw = phone ? phone.load() : localStorage.getItem(KEY);
     if (!raw) return L.newState();
     return { ...L.readBackup(raw), snoozeUntil: JSON.parse(raw).snoozeUntil ?? null };
   } catch {
@@ -28,7 +29,7 @@ function load() {
   }
 }
 function save(next) {
-  try { localStorage.setItem(KEY, JSON.stringify(next)); } catch {
+  try { if (!phone) localStorage.setItem(KEY, JSON.stringify(next)); else if (!phone.save(JSON.stringify(next))) throw new Error('not saved'); } catch {
     toast('Could not save. The phone storage may be full or blocked.');
     return false;
   }
@@ -298,7 +299,11 @@ function personForm(person) {
 // Chrome on Android can hand over only the contacts I choose.
 async function importContacts() {
   let chosen;
-  try { chosen = await navigator.contacts.select(['name', 'tel'], { multiple: true }); } catch { return toast('Could not open your contacts.'); }
+  if (phone) {
+    const c = await ask(() => phone.pickContact());
+    if (!c) return;
+    chosen = [{ name: [c.name], tel: [c.tel] }];
+  } else try { chosen = await navigator.contacts.select(['name', 'tel'], { multiple: true }); } catch { return toast('Could not open your contacts.'); }
   const people = [...state.people];
   for (const c of chosen) {
     const name = L.cleanName(c.name?.[0]).slice(0, 60);
@@ -408,6 +413,16 @@ async function takeWidget() {
   const ids = new Set(fresh.map((e) => e.id));
   toast(`Added from the widget: ${fresh.length === 1 ? `${cash(fresh[0].amount)} ${fresh[0].category}` : sum(fresh)}`, 'Undo', () => save({ ...state, entries: state.entries.filter((e) => !ids.has(e.id)) }));
 }
+// Inside the Android app the entries wait in the phone itself, no link needed.
+// Not before the app is set up: bringing in the old data would replace them.
+function takeWaiting() {
+  if (!phone || damaged || !state.openingSet) return;
+  const got = L.readWidget('w0000000000000000\n' + phone.waiting(), today());
+  if (!got?.entries.length) return;
+  const fresh = L.newFromWidget(state, got.entries, []);
+  if (fresh.length && !save({ ...state, entries: [...state.entries, ...fresh] })) return;
+  phone.taken(got.entries.map((e) => e.id).join('\n'));
+}
 function ruleItem(r) {
   const sub = r.left === 0 ? 'Finished' : r.paused ? 'Paused' : `${L.fmtDate(r.next)}${r.left === null ? '' : ` · ${r.left} left`}`;
   return h('button', { class: 'item', type: 'button', onclick: () => ruleForm(r) },
@@ -488,7 +503,7 @@ function home() {
   const coming = state.rules.filter(L.isActive).sort(byNext);
   const recent = L.newestFirst(state.entries).slice(0, 5);
   const needsBackup = state.entries.length >= 10 && (!state.snoozeUntil || now >= state.snoozeUntil)
-    && (!state.lastBackup || L.daysBetween(state.lastBackup, now) > (auto.at ? 31 : 8));
+    && (!state.lastBackup || L.daysBetween(state.lastBackup, now) > (auto.at ? 31 : 8)) && !movedOn();
   return [
     h('div', { class: 'top' }, h('div', {}, h('h1', {}, 'My Money'), h('span', { class: 'muted' }, L.fmtDate(now, { weekday: 'long', day: 'numeric', month: 'long' }))), iconBtn('gear', 'Settings', () => go('settings'))),
     h('div', { class: 'card hero' }, h('span', { class: 'muted' }, 'Money I have now'), h('b', {}, cash(have)),
@@ -499,12 +514,16 @@ function home() {
       h('p', { class: 'muted' }, 'A copy of it is kept on this device. To continue, restore your latest backup file.'), btn('Open Settings', () => go('settings'), 'main')),
     auto.problem && h('div', { class: 'card' }, h('h2', {}, 'Auto backup stopped'), h('p', { class: 'muted' }, auto.problem), backupFix()),
     updateReady && h('div', { class: 'card' }, h('h2', {}, 'A new version is ready'), btn('Update now', updateReady, 'main')),
+    phone && !state.openingSet && h('div', { class: 'card' }, h('h2', {}, 'Used My Money before?'),
+      h('p', { class: 'muted' }, 'In the old app: Settings > Android app > Move my data, then choose My Money. Or choose a backup file here.'), btn('Choose a backup file', chooseBackup)),
+    movedOn() && h('div', { class: 'card' }, h('h2', {}, 'You moved to the Android app'), h('p', { class: 'muted' }, 'Add new entries there. What you add here stays here. When all is well there, remove this old app.'),
+      btn('I still use this one', () => { localStorage.removeItem(MOVED); render(); })),
     !state.openingSet && openingCard(),
     section('Add expense', null, null, h('div', { class: 'card quick-cats' }, L.topCategories(state, now, 7).map((c) => quickCat(c, () => entryForm({ category: c }))), quickCat('Other type', () => entryForm(), '⋯'))),
     dueCards(),
     settleSoon.length > 0 && section('Time to settle', null, null, listCard(settleSoon.map(personItem))),
     needsBackup && h('div', { class: 'card' }, h('h2', {}, 'Time to back up'),
-      h('p', { class: 'muted' }, auto.at ? 'Auto backup is on this phone only. Once a month, send a copy to Google Drive too.' : 'Your data is only on this phone. Save a copy somewhere else.'),
+      h('p', { class: 'muted' }, auto.at ? 'The automatic copies are on this phone. Once a month, save one to Google Drive too.' : 'Your data is only on this phone. Save a copy somewhere else.'),
       h('div', { class: 'row' }, btn('Later', () => save({ ...state, snoozeUntil: L.addDays(now, 3) })), btn('Back up now', backup, 'main'))),
     section('This month', 'Reports', () => go('reports'), flowCard(t, p?.expense ? 'Spending: ' + change(t.expense, p.expense, 'same days last month') : null)),
     state.limit && limitCard(t.expense, f),
@@ -726,7 +745,7 @@ function peopleScreen() {
     h('div', { class: 'card hero' }, h('span', { class: 'muted' }, owed.toMe >= owed.byMe ? 'In total, I will get' : 'In total, I must give'), h('b', {}, cash(Math.abs(owed.toMe - owed.byMe))),
       split(['To get', cash(owed.toMe)], ['To give', cash(owed.byMe)])),
     h('div', { class: 'row' }, btn('I lent', () => entryForm({ type: 'lent' }), 'main'), btn('I borrowed', () => entryForm({ type: 'borrowed' }))),
-    h('div', { class: 'row' }, btn('Add person', () => personForm()), 'contacts' in navigator && btn('From contacts', importContacts)),
+    h('div', { class: 'row' }, btn('Add person', () => personForm()), (phone || 'contacts' in navigator) && btn('From contacts', importContacts)),
     list.length > 6 && h('label', { class: 'field' }, 'Search', h('input', { type: 'search', value: peopleQuery, oninput: (e) => { peopleQuery = e.target.value; fill(); } })),
     out,
   ];
@@ -752,6 +771,7 @@ function personScreen(id) {
 // Opens the phone's share menu. Nothing is sent until I choose an app and press send there.
 async function remind(p) {
   const text = `Hi ${p.name}, a small reminder about the ${cash(p.owes)} you borrowed from me${p.due ? `, due on ${L.fmtDate(p.due)}` : ''}. Thank you!`;
+  if (phone) return phone.shareText(text);
   if (navigator.share) try { return await navigator.share({ text }); } catch (e) { if (e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(text); toast('Reminder copied. Paste it in a message.'); } catch { toast('Could not share the reminder.'); }
 }
@@ -908,16 +928,18 @@ function reports() {
         line('Got back', 'gotback'), line('Borrowed', 'borrowed'), line('Paid back', 'repaid')], ['Balance at end', cash(closing)]),
       folk.length > 0 && [h('h2', {}, `Still to settle on ${L.fmtDate(r.to)}`),
         table(['Person', 'Owes me', 'I owe'], folk.map((q) => [q.name, q.owes > 0 ? cash(q.owes) : '–', q.owes < 0 ? cash(-q.owes) : '–']))],
-      h('div', { class: 'row no-print' }, btn('Print or save PDF', () => print()),
+      h('div', { class: 'row no-print' }, btn('Print or save PDF', () => { if (!phone) return print(); openDetails(true); phone.print(); }),
         btn('Excel file (CSV)', () => giveFile(`my-money-${r.from}-to-${r.to}.csv`, 'text/csv', L.toCSV(state, r.from, r.to))))),
   ];
 }
-addEventListener('beforeprint', () => document.querySelectorAll('main details').forEach((d) => { d.open = true; }));
-addEventListener('afterprint', () => document.querySelectorAll('main details').forEach((d) => { d.open = false; }));
+const openDetails = (open) => document.querySelectorAll('main details').forEach((d) => { d.open = open; });
+addEventListener('beforeprint', () => openDetails(true));
+addEventListener('afterprint', () => openDetails(false));
 
 // ---------- files ----------
 // On a phone, open the share menu (Drive, WhatsApp, Files). On a PC, download.
 async function giveFile(name, type, text) {
+  if (phone) return ask(() => phone.saveFile(name, type, text));
   const file = new File([text], name, { type });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
@@ -934,6 +956,59 @@ async function backup() {
   if (await giveFile(`my-money-backup-${today()}.txt`, 'text/plain', JSON.stringify(stamped)))
     if (save({ ...state, lastBackup: today(), snoozeUntil: null })) toast('Backup made. Keep the file somewhere safe.');
 }
+// ---------- inside the Android app ----------
+// The phone answers later, through phoneApp.done.
+let answer = null;
+const ask = (start) => new Promise((done) => { answer?.(null); answer = done; start(); });
+const chooseBackup = () => { const pick = h('input', { type: 'file', onchange: restore }); pick.click(); };
+function phoneCards() {
+  const info = JSON.parse(phone.info());
+  const onOff = (label, small, checked, change) => { const box = h('input', { type: 'checkbox', role: 'switch', checked }); box.addEventListener('change', () => change(box)); return h('label', { class: 'switch' }, h('span', {}, label, h('small', {}, small)), box); };
+  const time = h('input', { type: 'time', value: info.remind || '21:00', 'aria-label': 'Reminder time', onchange: () => info.remind && time.value && setRemind(time.value) });
+  const setRemind = async (t) => { if (!await ask(() => phone.setReminder(t))) toast('Allow notifications for My Money in the phone settings first.'); else toast(t ? `I will remind you at ${t}` : 'Reminder is off'); render(); };
+  const last = info.lastCopy ? ` Last copy: ${new Date(info.lastCopy).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.` : '';
+  return [
+    h('div', { class: 'card' }, h('h2', {}, 'Auto backup'),
+      onOff('Copies on this phone', 'In Download > My Money: the last 7 days and one for each month.', info.copies, (box) => { phone.setCopies(box.checked); toast(box.checked ? 'Copies are on' : 'Copies are off. Old files stay.'); }),
+      info.copies && h('p', { class: info.copyFailed ? 'warn' : 'muted' }, (info.copyFailed ? '⚠ The last copy could not be written. ' : 'On.') + last),
+      h('p', { class: 'muted' }, 'Google backup: Android also keeps this app’s data in your Google account, if backup is on in the phone settings.')),
+    h('div', { class: 'card' }, h('h2', {}, 'Daily reminder'),
+      onOff('Remind me', '“Anything missed today?”', !!info.remind, (box) => setRemind(box.checked ? time.value || '21:00' : '')), info.remind && h('label', { class: 'field' }, 'Time', time)),
+    h('div', { class: 'card' }, h('h2', {}, 'App lock'),
+      onOff('Lock My Money', 'Opens with your fingerprint or the phone’s PIN. The widget still works.', info.lock, async (box) => { const on = box.checked; if (await ask(() => phone.setLock(on))) toast(on ? 'Lock is on' : 'Lock is off'); render(); })),
+    h('div', { class: 'card' }, h('h2', {}, 'Widget and app'), btn('Add the widget to the home screen', () => phone.addWidget()), btn('Look for a new version', () => phone.newVersion()), h('p', { class: 'muted' }, `This is version ${info.version}.`)),
+  ];
+}
+const PARENT = { person: 'people', pot: 'savings' };
+if (phone) window.phoneApp = { // called by MainActivity.java
+  done: (result) => { const a = answer; answer = null; a?.(result); },
+  open: (search) => openLink(search),
+  back: () => {
+    const top = [...document.querySelectorAll('dialog[open]')].at(-1), name = location.hash.slice(1).split('/')[0];
+    if (top) top.close(); else if (name && name !== 'home') go(PARENT[name] ?? 'home'); else return false;
+    return true;
+  },
+  wake: () => {
+    const text = phone.shared();
+    if (text) bringIn(text);
+    takeWaiting();
+    if (location.hash === '#settings' && !document.querySelector('dialog')) render(); // the time of the last copy
+  },
+};
+
+// ---------- moving from the web app to the Android app ----------
+const MOVED = KEY + '-moved';
+const movedOn = () => !phone && localStorage.getItem(MOVED) !== null;
+async function moveData() {
+  if (!await giveFile(`my-money-backup-${today()}.txt`, 'text/plain', JSON.stringify(state))) return;
+  try { localStorage.setItem(MOVED, today()); } catch {}
+  go('home');
+}
+const moveCard = () => h('div', { class: 'card' }, h('h2', {}, 'Android app'),
+  h('p', { class: 'muted' }, 'The widget saves straight into it. It also has a daily reminder, a fingerprint lock and automatic copies. It replaces the widget app.'),
+  h('a', { class: 'btn', href: 'android/my-money.apk', download: 'my-money.apk' }, '1. Download and install'),
+  btn('2. Move my data', moveData), h('p', { class: 'muted' }, 'Choose “My Money” in the list that opens. Your data also stays here.'));
+
 // Auto backup: I choose a folder once, then every change is also written there. Chrome keeps the permission.
 // One file for each day of the week and one for each month, so a mistake cannot spoil every copy.
 const AUTO = KEY + '-auto', canAuto = 'showDirectoryPicker' in window;
@@ -1000,6 +1075,7 @@ async function stopAuto() {
 }
 const backupFix = () => (auto.lost ? btn('Choose a folder', chooseFolder, 'main') : btn('Allow', allowAgain, 'main'));
 async function startAuto() {
+  if (phone) { const i = JSON.parse(phone.info()); auto.at = (i.copies && i.lastCopy) || null; return render(); }
   if (!canAuto) return;
   try { auto.dir = await handles('readonly', (st) => st.get('folder')) ?? null; } catch {}
   if (!auto.dir) return;
@@ -1021,12 +1097,16 @@ async function restore(ev) {
   const file = ev.target.files[0];
   ev.target.value = '';
   if (!file) return;
+  await bringIn(await file.text());
+}
+async function bringIn(text) {
   let next;
-  try { next = L.readBackup(await file.text()); } catch (e) { return toast(e.message); }
-  const yes = await confirmBox('Restore this backup?', `It has ${next.entries.length} entries. It will replace the ${state.entries.length} entries on this phone now.`, 'Replace');
+  try { next = L.readBackup(text); } catch (e) { return toast(e.message); }
+  const yes = state.entries.length ? await confirmBox('Restore this backup?', `It has ${next.entries.length} entries. It will replace the ${state.entries.length} entries on this phone now.`, 'Replace')
+    : await confirmBox('Bring in this backup?', `It has ${next.entries.length} entries. Balance: ${L.money(L.balance(next), next.currency)}.`, 'Bring in', 'main');
   const old = state;
   if (yes) damaged = false;
-  if (yes && save(next)) { catchUp(); toast('Backup restored', 'Undo', () => save(old)); }
+  if (yes && save(next)) { catchUp(); toast('Backup restored', 'Undo', () => save(old)); takeWaiting(); }
 }
 
 // ---------- settings ----------
@@ -1057,15 +1137,12 @@ function settings() {
   const pick = h('input', { type: 'file', accept: '.txt,.json,text/plain,application/json', hidden: true, onchange: restore });
   return [
     h('div', { class: 'top' }, iconBtn('back', 'Back to home', () => go('home')), h('h1', {}, 'Settings'), h('span', { class: 'icon' })),
-    installPrompt && h('div', { class: 'card' }, h('h2', {}, 'Install on this device'), btn('Install app', () => installPrompt.prompt(), 'main')),
+    installPrompt && !phone && h('div', { class: 'card' }, h('h2', {}, 'Install on this device'), btn('Install app', () => installPrompt.prompt(), 'main')),
     h('div', { class: 'card' }, h('h2', {}, 'Backup'),
       h('p', { class: 'muted' }, (state.lastBackup ? `Last backup: ${L.fmtDate(state.lastBackup)}. ` : 'No backup yet. ') + 'The file is not locked, so keep it private.'),
       btn('Back up now', backup), btn('Restore from a file', () => pick.click()), pick,
       btn('All entries as Excel file (CSV)', () => giveFile(`my-money-${today()}.csv`, 'text/csv', L.toCSV(state)))),
-    autoCard(),
-    /Android/.test(navigator.userAgent) && h('div', { class: 'card' }, h('h2', {}, 'Home screen widget'),
-      h('p', { class: 'muted' }, 'Save an expense on the home screen, without opening My Money. Tap Open on the widget to bring the new entries in here.'),
-      h('a', { class: 'btn', href: 'widget/my-money-widget.apk', download: 'my-money-widget.apk' }, 'Download the widget')),
+    phone ? phoneCards() : [/Android/.test(navigator.userAgent) && moveCard(), autoCard()],
     h('div', { class: 'card' }, h('h2', {}, 'Spending limit'),
       h('label', { class: 'field' }, 'Most I want to spend in a month', limit), h('p', { class: 'muted' }, 'Savings and lent money do not count.'), btn('Save limit', saveLimit)),
     h('div', { class: 'card' }, h('h2', {}, 'My categories'),
@@ -1103,7 +1180,7 @@ function render() {
 // A new version is stored completely before it is offered, so old and new files never mix.
 async function watchUpdates() {
   const sw = navigator.serviceWorker;
-  if (!sw) return;
+  if (!sw || phone) return;
   let reg;
   try { reg = await sw.register('sw.js', { updateViaCache: 'none' }); } catch { return; }
   const offer = () => {
@@ -1115,9 +1192,9 @@ async function watchUpdates() {
   reg.addEventListener('updatefound', () => { const next = reg.installing; next?.addEventListener('statechange', () => { if (next.state === 'installed') offer(); }); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
 }
-// The widget and the icon menu open the app with ?add=expense&cat=Food
-function openLink() {
-  const q = new URLSearchParams(location.search), type = q.get('add'), cat = q.get('cat');
+// The widget, the reminder and the icon menu open the app with ?add=expense&cat=Food
+function openLink(search = location.search) {
+  const q = new URLSearchParams(search), type = q.get('add'), cat = q.get('cat');
   if (!type) return;
   history.replaceState(null, '', location.pathname + location.hash); // so a refresh does not open it again
   if (!['expense', 'income', 'saving', 'lent', 'borrowed'].includes(type)) return;
@@ -1131,7 +1208,8 @@ document.addEventListener('visibilitychange', () => { // the app may stay open p
 });
 render();
 catchUp();
-takeWidget().then(openLink);
+takeWidget().then(() => openLink());
+phone && phoneApp.wake();
 startAuto();
 navigator.storage?.persist?.(); // ask the browser not to clear the data by itself
 watchUpdates();

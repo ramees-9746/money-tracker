@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="expense" android:enabled="true" android:icon="@mipmap/icon" android:shortcutShortLabel="@string/add_expense">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.mymoney.widget" android:targetClass="app.mymoney.widget.MainActivity" android:data="mymoney:?add=expense" />
+    </shortcut>
+    <shortcut android:shortcutId="income" android:enabled="true" android:icon="@mipmap/icon" android:shortcutShortLabel="@string/add_income">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.mymoney.widget" android:targetClass="app.mymoney.widget.MainActivity" android:data="mymoney:?add=income" />
+    </shortcut>
+    <shortcut android:shortcutId="lent" android:enabled="true" android:icon="@mipmap/icon" android:shortcutShortLabel="@string/add_lent">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.mymoney.widget" android:targetClass="app.mymoney.widget.MainActivity" android:data="mymoney:?add=lent" />
+    </shortcut>
+    <shortcut android:shortcutId="borrowed" android:enabled="true" android:icon="@mipmap/icon" android:shortcutShortLabel="@string/add_borrowed">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.mymoney.widget" android:targetClass="app.mymoney.widget.MainActivity" android:data="mymoney:?add=borrowed" />
+    </shortcut>
+</shortcuts>

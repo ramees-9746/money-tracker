@@ -1,10 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">My Money Widget</string>
+    <string name="app_name">My Money</string>
     <string name="widget_name">Quick expense</string>
     <string name="widget_about">Save an expense without opening the app.</string>
-    <style name="Screen" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#0D5442</item>
+    <string name="bring_in">My Money (backup file)</string>
+    <string name="add_expense">Add expense</string>
+    <string name="add_income">Add income</string>
+    <string name="add_lent">I lent</string>
+    <string name="add_borrowed">I borrowed</string>
+    <!-- DayNight also tells the page inside whether the phone is in dark mode -->
+    <style name="Screen" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:statusBarColor">@color/page</item>
+        <item name="android:navigationBarColor">@color/bar</item>
+        <item name="android:windowLightStatusBar">@bool/light</item>
+        <item name="android:windowLightNavigationBar">@bool/light</item>
     </style>
     <!-- the number keys, over the home screen -->
     <style name="Over" parent="@android:style/Theme.Material.NoActionBar">

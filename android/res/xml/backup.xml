@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android may keep in my Google account and move to a new phone -->
+<data-extraction-rules>
+    <cloud-backup><include domain="file" path="my-money.json" /><include domain="sharedpref" path="entries.xml" /></cloud-backup>
+    <device-transfer><include domain="file" path="my-money.json" /><include domain="sharedpref" path="entries.xml" /></device-transfer>
+</data-extraction-rules>

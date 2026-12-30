@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content><include domain="file" path="my-money.json" /><include domain="sharedpref" path="entries.xml" /></full-backup-content>

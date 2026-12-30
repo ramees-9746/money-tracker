@@ -48,8 +48,8 @@ final class Look {
         TextView t = text(s, size, color);
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(14), 0, dp(14), 0);
-        t.setMinHeight(dp(48));
         t.setSingleLine(true);
+        t.setMinHeight(dp(44)); // after setSingleLine, which clears it
         t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33808080), shape(back, dp(16)), null));
         t.setOnClickListener(tap);
         return t;

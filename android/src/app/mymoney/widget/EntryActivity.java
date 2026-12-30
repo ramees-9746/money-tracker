@@ -18,7 +18,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.List;
 
-/** The number keys that open over the home screen. Saving does not open My Money. */
+/** The number keys that open over the home screen. Saving does not open the My Money screen. */
 public class EntryActivity extends Activity {
     private static final int FULL = LayoutParams.MATCH_PARENT, WRAP = LayoutParams.WRAP_CONTENT;
     private Look look;
@@ -30,7 +30,8 @@ public class EntryActivity extends Activity {
     private TextView title, amount, save;
 
     static Intent intent(Context c, String type, String category) {
-        return new Intent(c, EntryActivity.class).putExtra("type", type).putExtra("category", category);
+        return new Intent(c, EntryActivity.class).putExtra("type", type).putExtra("category", category)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK); // a second tap starts fresh
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -118,7 +119,7 @@ public class EntryActivity extends Activity {
         p.height = look.dp(54);
         panel.addView(save, p);
         TextView more = look.button("Other date or a note: open the app", 14, look.page, look.soft, v -> {
-            startActivity(OpenActivity.intent(this, "?add=" + type + "&amount=" + typed + (category == null ? "" : "&cat=" + Uri.encode(category))));
+            startActivity(MainActivity.intent(this, "?add=" + type + "&amount=" + typed + (category == null ? "" : "&cat=" + Uri.encode(category))));
             finish();
         });
         panel.addView(more, space(2));
@@ -138,7 +139,7 @@ public class EntryActivity extends Activity {
             recent.addView(b, chipSpace());
         }
 
-        if (chips.getChildCount() == 0) for (String name : all.categories(type)) {
+        if (chips.getChildCount() == 0) for (String name : all.categories(type, Store.ownCategories(this, type))) {
             TextView b = look.button(QuickWidget.emoji(name) + " " + name, 14, look.card, look.ink, v -> { category = name; update(); });
             b.setTag(name);
             chips.addView(b, chipSpace());

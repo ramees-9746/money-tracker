@@ -3,7 +3,6 @@ package app.mymoney.widget;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
@@ -18,12 +17,6 @@ public class QuickWidget extends AppWidgetProvider {
 
     @Override public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, Bundle size) {
         draw(c, m, id, size);
-    }
-
-    static void refresh(Context c) {
-        AppWidgetManager m = c.getSystemService(AppWidgetManager.class);
-        if (m == null) return;
-        for (int id : m.getAppWidgetIds(new ComponentName(c, QuickWidget.class))) draw(c, m, id, m.getAppWidgetOptions(id));
     }
 
     static String emoji(String category) {
@@ -46,7 +39,8 @@ public class QuickWidget extends AppWidgetProvider {
             case "Freelance": return "💻";
             case "Gift": return "🎁";
             case "Other income": return "💰";
-            default: return "📦";
+            case "Other": return "📦";
+            default: return "🏷️";
         }
     }
 
@@ -62,16 +56,13 @@ public class QuickWidget extends AppWidgetProvider {
         button(c, v, R.id.shopping, EntryActivity.intent(c, "expense", "Shopping"));
         button(c, v, R.id.bills, EntryActivity.intent(c, "expense", "Bills"));
         button(c, v, R.id.income, EntryActivity.intent(c, "income", null));
-        button(c, v, R.id.lent, OpenActivity.intent(c, "?add=lent")); // needs a person, so it opens the app
-        button(c, v, R.id.open, OpenActivity.intent(c, ""));
-        int n = Store.read(c).waiting();
-        v.setTextViewText(R.id.open, n == 0 ? "📊\nOpen" : "📥\n" + n + " new");
-        v.setContentDescription(R.id.open, n == 0 ? "Open My Money" : "Open My Money and add " + n + " new");
+        button(c, v, R.id.lent, MainActivity.intent(c, "?add=lent")); // needs a person, so it opens the app
+        button(c, v, R.id.open, MainActivity.intent(c, ""));
         m.updateAppWidget(id, v);
     }
 
     private static void button(Context c, RemoteViews v, int view, Intent i) {
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         v.setOnClickPendingIntent(view, PendingIntent.getActivity(c, view, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
     }
 }
