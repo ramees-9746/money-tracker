@@ -19,6 +19,7 @@ export const needsPerson = (type) => TYPES[type].owed !== 0;
 
 export const SAVINGS = ['Chitty', 'SIP', 'Fixed deposit', 'Gold', 'Other savings'];
 export const isSaving = (category) => SAVINGS.includes(category);
+export const saves = (r) => !r.income && (r.saving === true || isSaving(r.category)); // a monthly payment into savings
 // Older versions kept chitty and SIP as expenses, and chitty payouts as income.
 function moveToSavings(e) {
   if (e?.type === 'expense' && (e.category === 'Chitty' || e.category === 'SIP')) return { ...e, type: 'saving' };
@@ -31,7 +32,8 @@ export const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SAR', 'QAR', 'KWD
 export const newState = () => ({
   version: 2, currency: 'INR', opening: 0, openingSet: false,
   limit: null, // monthly spending limit
-  cats: { expense: [], income: [] }, // my own categories
+  cats: { expense: [], income: [], saving: [] }, // my own categories
+  savings: [], // what entries cannot tell: { name, before, value, valueOn, valueAt, goal }   name: a savings category
   people: [], // { id, name, phone, note, due }   due: agreed return date or null
   rules: [],  // monthly money: { id, name, category, amount, day, next, left, ask, paused, income }
   entries: [], lastBackup: null, snoozeUntil: null,
@@ -173,7 +175,7 @@ export function resume(r, today) { // months missed while paused are not added
   return { ...r, paused: false, next };
 }
 // The id holds the due date, so the same payment can never be added twice.
-export const ruleEntry = (r) => ({ id: `${r.id}@${r.next}`, type: r.income ? 'income' : isSaving(r.category) ? 'saving' : 'expense', category: r.category, amount: r.amount,
+export const ruleEntry = (r) => ({ id: `${r.id}@${r.next}`, type: r.income ? 'income' : saves(r) ? 'saving' : 'expense', category: r.category, amount: r.amount,
   date: r.next, note: r.name, rule: r.id, created: Date.now() });
 export function runRules(state, today) {
   const ids = new Set(state.entries.map((e) => e.id)), added = [];
@@ -210,6 +212,30 @@ export function countDue(r, today) {
   let n = 0;
   while (isDue(r, today)) { r = afterPaid(r); n++; }
   return n;
+}
+
+// ---------- savings: one line for each chitty, SIP, gold... ----------
+// before: saved before this app, so it does not touch my balance. value: what I said it is worth on valueOn (SIP and gold go up and down).
+export function savings(state, upTo = '9999-12-31') {
+  const all = new Map();
+  const get = (name) => all.get(name) ?? all.set(name, { name, before: 0, value: null, valueOn: null, valueAt: 0, goal: null, in: 0, out: 0, since: 0, count: 0, last: null, rules: [] }).get(name);
+  for (const s of state.savings) Object.assign(get(s.name), s);
+  state.cats.saving.forEach(get);
+  for (const r of state.rules) if (saves(r) && isActive(r)) get(r.category).rules.push(r);
+  for (const e of state.entries) {
+    if ((e.type !== 'saving' && e.type !== 'unsaved') || e.date > upTo) continue;
+    const p = get(e.category), put = e.type === 'saving';
+    p[put ? 'in' : 'out'] += e.amount;
+    p.count++;
+    if (!p.last || e.date > p.last) p.last = e.date;
+    if (p.valueOn && (e.date > p.valueOn || (e.date === p.valueOn && e.created > p.valueAt))) p.since += put ? e.amount : -e.amount;
+  }
+  return [...all.values()].map((p) => {
+    const net = p.before + p.in - p.out, valued = p.value !== null && p.valueOn <= upTo;
+    const worth = Math.max(0, valued ? p.value + p.since : net);
+    // Without a value, profit is known only at the end: I took out more than I put in, and nothing more is due.
+    return { ...p, valued, worth, gain: valued ? worth - net : net < 0 && !p.rules.length ? -net : null };
+  }).sort((a, b) => b.worth - a.worth || a.name.localeCompare(b.name));
 }
 
 // ---------- quick entry ----------
@@ -260,7 +286,7 @@ export function forecast(state, today, months = 6) {
     rules = rules.map((r) => {
       while (isDue(r, end)) {
         if (r.income) p.plannedIn += r.amount; else p.planned += r.amount;
-        if (!r.income && !isSaving(r.category)) plannedSpend += r.amount;
+        if (!r.income && !saves(r)) plannedSpend += r.amount;
         r = afterPaid(r);
       }
       return r;
@@ -371,7 +397,7 @@ export function readBackup(text) {
     if (!ok) throw damaged('monthly payment', i);
     ruleIds.add(r.id);
     return { id: r.id, name: r.name, category: r.category, amount: r.amount, day: r.day, next: r.next, left: r.left,
-      ask: r.ask === true, paused: r.paused === true, income: r.income === true };
+      ask: r.ask === true, paused: r.paused === true, income: r.income === true, ...(r.saving === true && { saving: true }) };
   });
   const ids = new Set();
   const entries = list.map(moveToSavings).map((e, i) => {
@@ -385,8 +411,12 @@ export function readBackup(text) {
       ...(needsPerson(e.type) ? { personId: e.personId, ...(e.old === true && canBeOld(e.type) && { old: true }) } : { category: e.category, ...(str(e.rule) && { rule: e.rule }) }),
     };
   });
+  const potNames = new Set(), savings = (Array.isArray(d.savings) ? d.savings : []).map((s) => ({
+    name: cleanName(str(s?.name)), before: amountOk(s?.before) ? s.before : 0, goal: amountOk(s?.goal) ? s.goal : null,
+    ...(Number.isSafeInteger(s?.value) && s.value >= 0 && isDate(s.valueOn) ? { value: s.value, valueOn: s.valueOn, valueAt: Number(s.valueAt) || 0 } : { value: null, valueOn: null, valueAt: 0 }),
+  })).filter((s) => s.name && !potNames.has(s.name) && potNames.add(s.name));
   return { ...newState(), currency: d.currency, opening: d.opening, openingSet: d.openingSet !== false, people, rules, entries,
-    limit: amountOk(d.limit) ? d.limit : null, cats: { expense: names(d.cats?.expense), income: names(d.cats?.income) },
+    limit: amountOk(d.limit) ? d.limit : null, cats: { expense: names(d.cats?.expense), income: names(d.cats?.income), saving: names(d.cats?.saving) }, savings,
     lastBackup: isDate(d.lastBackup) ? d.lastBackup : null };
 }
 

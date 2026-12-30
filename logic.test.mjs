@@ -138,11 +138,11 @@ test('spending limit', () => {
   assert.deepEqual([L.limitStatus(13_000, 12_000, '2026-12-31').level, L.limitStatus(13_000, 12_000, '2026-12-31').perDay], ['over', 0]);
 });
 test('limit, own categories and return dates survive a backup, bad ones are ignored', () => {
-  const s = { ...st([e('expense', 1, '2026-01-01', { category: 'Pets' })]), openingSet: true, limit: 5000, cats: { expense: ['Pets'], income: ['Tuition'] } };
+  const s = { ...st([e('expense', 1, '2026-01-01', { category: 'Pets' })]), openingSet: true, limit: 5000, cats: { expense: ['Pets'], income: ['Tuition'], saving: [] } };
   s.people[0].due = '2027-01-05';
   assert.deepEqual(L.readBackup(JSON.stringify(s)), s);
   const n = L.readBackup(JSON.stringify({ ...s, limit: -4, cats: { expense: 'x', income: [3, ' A ', 'A'] } }));
-  assert.equal(n.limit, null); assert.deepEqual(n.cats, { expense: [], income: ['A'] });
+  assert.equal(n.limit, null); assert.deepEqual(n.cats, { expense: [], income: ['A'], saving: [] });
 });
 test('an old loan counts for the person but not for my balance', () => {
   const s = { ...st([e('lent', 2000, '2026-11-01', { old: true }), e('borrowed', 300, '2026-11-01', { old: true }), e('gotback', 500, '2026-12-02')], 10000), openingSet: true };
@@ -216,4 +216,43 @@ test('entries from the widget are checked, and added only once', () => {
   const after = { ...s, entries: got.entries };
   assert.deepEqual(L.readBackup(JSON.stringify(after)).entries.map((x) => x.amount), [120500, 5000]); // backup still reads it
   assert.equal(L.readWidget('hello', '2026-12-27'), null);
+});
+
+const pot = (s, name, upTo) => L.savings(s, upTo).find((p) => p.name === name);
+const put = (units, date, category, type = 'saving') => e(type, units, date, { category });
+test('savings: total of each one, with money saved before the app', () => {
+  const s = st([put(5000, '2026-12-01', 'Chitty'), put(5000, '2026-12-20', 'Chitty'), put(1000, '2026-12-21', 'Chitty', 'unsaved'), put(3000, '2026-12-05', 'Axis SIP'), e('expense', 100, '2026-12-05')], 50000);
+  const have = L.balance(s);
+  s.savings = [{ name: 'Chitty', before: 40000_000, value: null, valueOn: null, valueAt: 0, goal: 100000_000 }];
+  assert.equal(L.balance(s), have); // money saved before does not touch the balance
+  assert.deepEqual(L.savings(s).map((p) => [p.name, p.worth, p.gain]), [['Chitty', 49000_000, null], ['Axis SIP', 3000_000, null]]);
+  assert.equal(pot(s, 'Chitty', '2026-12-10').worth, 45000_000);
+});
+test('savings: a value I typed, then later payments on top', () => {
+  const s = st([put(3000, '2026-11-05', 'SIP'), put(3000, '2026-12-05', 'SIP'), put(3000, '2027-01-05', 'SIP')]);
+  s.savings = [{ name: 'SIP', before: 0, value: 6500_000, valueOn: '2026-12-10', valueAt: 1e15, goal: null }];
+  assert.deepEqual([pot(s, 'SIP').worth, pot(s, 'SIP').gain], [9500_000, 500_000]);
+  s.entries.push({ ...put(1000, '2026-12-08', 'SIP'), created: 2e15 }); // forgotten one, older than the value: already in it
+  assert.equal(pot(s, 'SIP').worth, 9500_000);
+  s.entries.push({ ...put(200, '2026-12-10', 'SIP'), created: 2e15 }, { ...put(100, '2026-12-10', 'SIP'), created: 5 }); // same day: after, and before
+  assert.equal(pot(s, 'SIP').worth, 9700_000);
+  assert.equal(pot(s, 'SIP', '2026-12-09').valued, false);
+});
+test('savings: a finished one shows its profit, a running chitty does not', () => {
+  const s = st([put(100000, '2025-12-01', 'Fixed deposit'), put(107000, '2026-12-01', 'Fixed deposit', 'unsaved'), put(20000, '2026-10-01', 'Chitty'), put(90000, '2026-11-01', 'Chitty', 'unsaved')]);
+  s.rules = [{ id: 'c', name: 'Office', category: 'Chitty', amount: 5000_000, day: 1, next: '2027-01-01', left: 7, ask: false, paused: false }];
+  assert.deepEqual([pot(s, 'Fixed deposit').worth, pot(s, 'Fixed deposit').gain], [0, 7000_000]);
+  assert.deepEqual([pot(s, 'Chitty').worth, pot(s, 'Chitty').gain], [0, null]);
+});
+test('savings: my own names, monthly payments and backup', () => {
+  const s = st([]); s.cats = { ...s.cats, saving: ['Axis SIP'] };
+  s.rules = [{ id: 'a', name: 'Axis', category: 'Axis SIP', amount: 2000_000, day: 1, next: '2026-12-01', left: null, ask: false, paused: false, income: false, saving: true }];
+  const r = L.runRules(s, '2026-12-15');
+  assert.equal(r.added[0].type, 'saving'); assert.equal(L.forecast(r.state, '2026-12-15').monthSpend, 0);
+  r.state.savings = [{ name: 'Axis SIP', before: 5000, value: 0, valueOn: '2026-12-02', valueAt: 9, goal: null }];
+  const back = L.readBackup(JSON.stringify(r.state));
+  assert.deepEqual([back.cats.saving, back.savings, back.rules[0].saving], [['Axis SIP'], r.state.savings, true]);
+  delete r.state.savings; delete r.state.cats.saving; // data from before this version
+  const old = L.readBackup(JSON.stringify(r.state)); assert.deepEqual([old.savings, old.cats.saving], [[], []]); assert.equal(L.savings(old).length, 1);
+  assert.deepEqual(L.readBackup(JSON.stringify({ ...r.state, savings: [null, { name: ' ' }, { name: 'Gold', value: -5, before: 'x' }, { name: 'Gold' }] })).savings, [{ name: 'Gold', before: 0, goal: null, value: null, valueOn: null, valueAt: 0 }]);
 });

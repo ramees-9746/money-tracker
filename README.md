@@ -23,7 +23,7 @@ Start entering data only after installing. On iPhone, the installed app and Safa
 
 ## Fast entry
 
-- **+** or a category on Home opens **Quick expense**: amount, category, save.
+- **+** or a category on Home opens the add form. **Save + next** keeps it open with the same date, to add several missed entries in a row.
 - Hold the app icon for **Add expense**, **Add income**, **I lent** and **I borrowed** (Android).
 - **Widget (Android):** Settings > Home screen widget. A tiny extra app with no permissions. Tap Food, type the amount, save: My Money
   does not open. Amounts used before are one tap. Lent and borrowed need a person, so they open the app.
@@ -53,10 +53,19 @@ added, with their correct dates, the next time you open it.
 ## Savings
 
 Chitty, SIP, fixed deposit and gold are **savings**. They lower the balance but are not counted as spending.
-When the money comes back, add it as **From savings**. It is not counted as income. Add only the profit as income,
-under Interest, if you want to see it.
+When the money comes back, add the full amount as **From savings**. It is not counted as income.
+
+Home > Savings shows the total of each one. **+ New savings** makes your own, like "Axis SIP". For each you can set:
+
+- **Saved before this app**: counted in savings, the balance stays the same.
+- **Worth today**: for SIP or gold, type the value your fund app shows. Later payments are added on top, and the profit or loss is shown.
+- **Goal**: shows how much is left to save.
 
 ## Backup
+
+**Auto backup** (Settings, needs a current Chrome): choose a folder once, then a copy is written there after every change.
+It keeps one file for each day of the week and one for each month. Nothing is written when the app is empty or its data is damaged.
+These copies are on the same phone, so also send one to Google Drive about once a month:
 
 Settings > **Back up now** makes a file with everything in it. Save it to Drive or send it to yourself.
 The file is not encrypted, so keep it private. Never upload it to the GitHub repository.

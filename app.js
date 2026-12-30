@@ -8,7 +8,7 @@ const INCOME = { Salary: '💼', Business: '🏪', Freelance: '💻', Gift: '�
 const SAVING = { Chitty: '🤝', SIP: '📈', 'Fixed deposit': '🔒', Gold: '🪙', 'Other savings': '🐷' }; // same names as SAVINGS in logic.js
 const CATEGORIES = { expense: EXPENSE, income: INCOME, saving: SAVING, unsaved: SAVING };
 const EMOJI = { ...EXPENSE, ...INCOME, ...SAVING };
-const emojiFor = (c) => EMOJI[c] ?? '🏷️';
+const emojiFor = (c) => EMOJI[c] ?? (state.cats.saving.includes(c) ? '🐷' : '🏷️');
 const LOAN = { lent: '↗', gotback: '↙', borrowed: '↙', repaid: '↗' };
 const LOAN_TEXT = { lent: 'Lent to', gotback: 'Got back from', borrowed: 'Borrowed from', repaid: 'Paid back to' };
 
@@ -34,6 +34,7 @@ function save(next) {
   }
   state = next;
   render();
+  backupSoon();
   return true;
 }
 addEventListener('storage', (e) => { if (e.key === KEY) { state = load(); render(); } });
@@ -105,6 +106,7 @@ const owesText = (name, owes) => owes > 0 ? `${name} owes you ${cash(owes)}` : o
 
 // ---------- category buttons, with "+ New" for my own ----------
 function categoryChips(list, chosen, type, choose) {
+  if (type === 'unsaved') type = 'saving';
   const own = state.cats[type] ?? [];
   const all = [...new Set([...list, ...own, ...(chosen ? [chosen] : [])])];
   const box = all.map((c) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(c === chosen), onclick: () => choose(c) }, `${emojiFor(c)} ${c}`));
@@ -114,7 +116,7 @@ function categoryChips(list, chosen, type, choose) {
     const add = () => {
       const name = L.cleanName(input.value);
       if (!name) return input.focus();
-      const same = [...Object.keys(EMOJI), ...state.cats.expense, ...state.cats.income].find((c) => L.personKey(c) === L.personKey(name));
+      const same = [...Object.keys(EMOJI), ...Object.values(state.cats).flat()].find((c) => L.personKey(c) === L.personKey(name));
       if (same) return all.includes(same) ? choose(same) : toast(`“${same}” is already used for another type.`);
       if (save({ ...state, cats: { ...state.cats, [type]: [...state.cats[type], name] } })) choose(name);
     };
@@ -124,73 +126,29 @@ function categoryChips(list, chosen, type, choose) {
   } }, '+ New')];
 }
 
-// ---------- quick expense: own number keys, because phones do not open the keyboard by themselves ----------
-function quickAdd(category = null) {
-  const digits = L.digitsFor(state.currency), sym = L.currencySymbol(state.currency);
-  let typed = '', cat = category;
-  const show = h('div', { class: 'quick-amount', 'aria-live': 'polite', tabindex: -1, autofocus: true });
-  const cats = h('div', { class: 'quick-cats', role: 'group', 'aria-label': 'Category' });
-  const ok = h('button', { class: 'btn main', type: 'submit' }, 'Save');
-  const list = L.topCategories(state, today(), 7);
-  if (cat && !list.includes(cat)) list.splice(-1, 1, cat);
-  const value = () => L.parseAmount(typed, digits);
-  function press(key) {
-    if (key === '⌫') typed = typed.slice(0, -1);
-    else {
-      const next = key === '.' && !typed ? '0.' : typed === '0' && key !== '.' ? key : typed + key;
-      if (L.parseAmount(next, digits) == null || (key === '.' && !digits)) return; // second dot, too long, too many decimals
-      typed = next;
-    }
-    update();
-  }
-  function update() {
-    const [w, f] = typed.split('.');
-    show.replaceChildren(h('span', {}, sym), h('b', { class: typed ? '' : 'empty-amount' }, (typed ? L.money(Number(w) * L.UNIT, state.currency).replace(sym, '').trim() : '0') + (f == null ? '' : '.' + f)));
-    cats.replaceChildren(...list.map((c) => quickCat(c, () => { cat = c; update(); }, c === cat)), quickCat('More', full, false, '⋯'));
-    ok.disabled = !value();
-    ok.textContent = value() && cat ? `Save ${cash(value())} for ${cat}` : value() ? 'Choose a category' : 'Enter an amount';
-    ok.classList.toggle('wait', !cat);
-  }
-  const full = () => { dlg.close(); entryForm({ amount: typed, category: cat }); };
-  const other = (type) => () => { dlg.close(); entryForm({ type, amount: typed }); };
-  function submit(ev) {
-    ev.preventDefault();
-    if (!value() || !cat) return;
-    const e = { id: crypto.randomUUID(), created: Date.now(), type: 'expense', category: cat, amount: value(), date: today(), note: '' };
-    if (save({ ...state, entries: [...state.entries, e] })) { dlg.close(); toast(`Saved ${cash(e.amount)} for ${cat}`, 'Undo', () => save({ ...state, entries: state.entries.filter((x) => x.id !== e.id) })); }
-  }
-  const dlg = openDialog(h('form', { class: 'quick', onsubmit: submit, novalidate: true },
-    h('div', { class: 'top' }, h('h1', {}, 'Quick expense'), iconBtn('close', 'Close', () => dlg.close())),
-    show, cats,
-    h('div', { class: 'keys' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map((k) =>
-      h('button', { type: 'button', 'aria-label': k === '⌫' ? 'Delete last digit' : k === '.' ? 'Decimal point' : k, onclick: () => press(k) }, k))),
-    ok,
-    h('div', { class: 'quick-more' }, h('button', { type: 'button', onclick: full }, 'More options'),
-      [['income', 'Income'], ['saving', 'Savings'], ['lent', 'Lent'], ['borrowed', 'Borrowed']].map(([t, label]) => h('button', { type: 'button', onclick: other(t) }, label)))), 'Quick expense');
-  dlg.addEventListener('keydown', (ev) => { // a real keyboard works too
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    if (/^[0-9.]$/.test(ev.key)) { ev.preventDefault(); press(ev.key); } else if (ev.key === 'Backspace') { ev.preventDefault(); press('⌫'); }
-    else if (ev.key === 'Enter' && value() && cat) { ev.preventDefault(); submit(ev); }
-  });
-  update();
-}
-const quickCat = (name, onclick, on = false, emoji = emojiFor(name)) => h('button', { type: 'button', class: 'quick-cat', 'aria-pressed': String(on), onclick },
+const quickCat = (name, onclick, emoji = emojiFor(name)) => h('button', { type: 'button', class: 'quick-cat', onclick },
   h('i', { 'aria-hidden': 'true' }, emoji), h('span', {}, name));
 
 // ---------- add / edit ----------
 // rule: confirms one due monthly payment
-// amount, category: carried over from quick expense
+// amount, category: from the widget or a button on Home
 function entryForm({ entry, type = 'expense', personId = null, rule, amount: typedAmount = '', category = null } = {}) {
   const d = entry ? { ...entry } : rule ? L.ruleEntry(rule) : { type, personId, category, date: today(), note: '' };
   const settle = d.type === 'gotback' || d.type === 'repaid';
-  const known = L.people({ ...state, entries: state.entries.filter((e) => e.id !== entry?.id) })
+  const many = !entry && !rule && !settle; // can add several, one after another
+  const people = () => L.people({ ...state, entries: state.entries.filter((e) => e.id !== entry?.id) })
     .sort((a, b) => b.used - a.used || a.name.localeCompare(b.name)); // last used first
+  let known = people(), count = 0;
+  const often = L.topCategories(state, today(), 99).filter((c) => EXPENSE[c] || state.cats.expense.includes(c)); // decided once, so buttons do not move
   const sym = L.currencySymbol(state.currency);
 
   const amount = h('input', { inputmode: 'decimal', autocomplete: 'off', 'aria-label': `Amount in ${state.currency}`, placeholder: '0',
     value: d.amount ? L.amountText(d.amount) : typedAmount, oninput: () => update() });
   const who = h('input', { autocomplete: 'off', autocapitalize: 'words', maxlength: 60, placeholder: known.length ? 'Search or type a new name' : 'Type a name', oninput: () => update() });
-  const date = h('input', { type: 'date', value: d.date, max: today() });
+  const date = h('input', { type: 'date', value: d.date, max: today(), 'aria-label': 'Date', oninput: () => update() });
+  const days = [['Today', today()], ['Yesterday', L.addDays(today(), -1)]].map(([label, day]) =>
+    h('button', { type: 'button', class: 'chip', 'data-day': day, onclick: () => { date.value = day; update(); } }, label));
+  const done = h('p', { class: 'done', role: 'status', hidden: true });
   const note = h('input', { value: d.note, maxlength: 200, autocomplete: 'off', placeholder: 'Optional' });
   const due = h('input', { type: 'date', oninput: () => { d.dueTouched = true; } });
   const old = h('input', { type: 'checkbox', role: 'switch', checked: d.old === true });
@@ -212,12 +170,13 @@ function entryForm({ entry, type = 'expense', personId = null, rule, amount: typ
     error.hidden = true;
     const loan = L.needsPerson(d.type);
     for (const b of seg.children) b.setAttribute('aria-pressed', b.dataset.t === d.type);
+    for (const b of days) b.setAttribute('aria-pressed', b.dataset.day === date.value);
     catBox.hidden = loan; personBox.hidden = !loan;
     if (!loan) {
       const key = d.type + '|' + d.category; // redraw only on change, so a half-typed new name is not lost
       if (cats.dataset.key !== key) {
         cats.dataset.key = key;
-        cats.replaceChildren(...categoryChips(Object.keys(CATEGORIES[d.type]), d.category, d.type, (c) => { d.category = c; update(); }));
+        cats.replaceChildren(...categoryChips(d.type === 'expense' ? [...new Set([...often, ...Object.keys(EXPENSE)])] : Object.keys(CATEGORIES[d.type]), d.category, d.type, (c) => { d.category = c; update(); }));
       }
     }
     const q = L.personKey(who.value), typed = L.cleanName(who.value);
@@ -243,7 +202,7 @@ function entryForm({ entry, type = 'expense', personId = null, rule, amount: typ
     full.onclick = () => { amount.value = L.amountText(rest); update(); };
   }
   const fail = (text, el) => { error.textContent = text; error.hidden = false; el?.focus(); };
-  function submit(ev) {
+  function submit(ev, more = false) {
     ev.preventDefault();
     const v = L.parseAmount(amount.value, L.digitsFor(state.currency));
     if (!v) return fail('Enter an amount, like 250 or 99.50.', amount);
@@ -270,7 +229,19 @@ function entryForm({ entry, type = 'expense', personId = null, rule, amount: typ
     // Read the latest list, in case another open tab changed it.
     const list = entry ? state.entries.map((e) => (e.id === entry.id ? saved : e)) : [...state.entries.filter((e) => e.id !== saved.id), saved];
     const rules = rule ? state.rules.map((r) => (r.id === rule.id && r.next === rule.next ? L.afterPaid(r) : r)) : state.rules;
-    if (save({ ...state, people: folk, rules, entries: list })) { dlg.close(); toast('Saved'); }
+    if (!save({ ...state, people: folk, rules, entries: list })) return;
+    if (!more) { dlg.close(); return toast(count ? `Saved ${count + 1} entries` : 'Saved'); }
+    // Ready for the next one: same type and date, the rest empty.
+    count++;
+    done.hidden = false;
+    done.textContent = `✓ ${count} saved. Last: ${cash(v)} ${loan ? L.personName(state, loanTo) : d.category}`;
+    Object.assign(d, { category: null, personId: null, newName: null, dueTouched: false });
+    amount.value = note.value = who.value = '';
+    old.checked = false;
+    known = people();
+    update();
+    dlg.scrollTop = 0;
+    amount.focus();
   }
   function remove() {
     if (!save({ ...state, entries: state.entries.filter((e) => e.id !== entry.id) })) return;
@@ -282,11 +253,10 @@ function entryForm({ entry, type = 'expense', personId = null, rule, amount: typ
   const dlg = openDialog(h('form', { onsubmit: submit, novalidate: true },
     h('div', { class: 'top' }, h('h1', {}, title), iconBtn('close', 'Close', () => dlg.close())),
     !settle && !rule && seg,
-    h('div', { class: 'amount' }, h('span', {}, sym), amount), h('div', { class: 'chips' }, full),
-    catBox, personBox, oldBox, dueBox, result,
-    h('div', { class: 'row' }, h('label', { class: 'field' }, 'Date', date), h('label', { class: 'field' }, 'Note', note)),
-    error,
-    h('div', { class: 'row actions' }, entry && btn('Delete', remove, 'bad'), h('button', { class: 'btn main', type: 'submit' }, 'Save'))), title);
+    done, h('div', { class: 'amount' }, h('span', {}, sym), amount), h('div', { class: 'chips' }, full),
+    h('div', { class: 'dates', role: 'group', 'aria-label': 'Date' }, days, date),
+    catBox, personBox, oldBox, dueBox, result, h('label', { class: 'field' }, 'Note', note), error,
+    h('div', { class: 'row actions' }, entry && btn('Delete', remove, 'bad'), many && btn('Save + next', (ev) => submit(ev, true)), h('button', { class: 'btn main', type: 'submit' }, 'Save'))), title);
   update();
   amount.focus();
 }
@@ -339,14 +309,14 @@ async function importContacts() {
 }
 
 // ---------- monthly payments ----------
-function ruleForm(rule, income = false) {
-  const d = { category: rule?.category ?? null, ask: rule?.ask ?? false, income: rule?.income ?? income };
+function ruleForm(rule, income = false, category = null) {
+  const d = { category: rule?.category ?? category, ask: rule?.ask ?? false, income: rule?.income ?? income };
   const digits = L.digitsFor(state.currency);
   const amount = h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0', 'aria-label': `Amount in ${state.currency}`, value: rule ? L.amountText(rule.amount) : '', oninput: () => update() });
   const name = h('input', { value: rule?.name ?? '', maxlength: 60, autocomplete: 'off', placeholder: d.income ? 'Like “Office salary”' : 'Like “Bike loan”' });
   const next = h('input', { type: 'date', value: rule?.next ?? today(), oninput: () => update() });
   const left = h('input', { inputmode: 'numeric', autocomplete: 'off', placeholder: 'No end', value: rule?.left ?? '', oninput: () => update() });
-  const choices = d.income ? Object.keys(INCOME) : ['Chitty', 'SIP', 'EMI', 'Rent', 'Bills', 'Insurance', ...Object.keys({ ...SAVING, ...EXPENSE })];
+  const choices = d.income ? Object.keys(INCOME) : ['Chitty', 'SIP', 'EMI', 'Rent', 'Bills', 'Insurance', ...Object.keys(SAVING), ...state.cats.saving, ...Object.keys(EXPENSE)].filter((c, i, all) => all.indexOf(c) === i);
   const cats = h('div', { class: 'chips', role: 'group', 'aria-label': 'Category' });
   const mode = h('div', { class: 'seg', role: 'group', 'aria-label': 'How to add' }, [[false, 'Add by itself'], [true, 'Ask me first']].map(([ask, label]) =>
     h('button', { type: 'button', 'data-ask': String(ask), onclick: () => { d.ask = ask; update(); } }, label)));
@@ -357,7 +327,7 @@ function ruleForm(rule, income = false) {
   function read() {
     return { id: rule?.id ?? crypto.randomUUID(), name: L.cleanName(name.value) || d.category, category: d.category, amount: L.parseAmount(amount.value, digits),
       // keep day 31 when February shortened the date and I did not change it
-      day: rule && next.value === rule.next ? rule.day : Number(next.value.slice(8)), next: next.value, left: leftValue(), ask: d.ask, paused: rule?.paused ?? false, income: d.income };
+      day: rule && next.value === rule.next ? rule.day : Number(next.value.slice(8)), next: next.value, left: leftValue(), ask: d.ask, paused: rule?.paused ?? false, income: d.income, ...(!d.income && state.cats.saving.includes(d.category) && { saving: true }) };
   }
   const oldest = L.addMonths(today(), -60);
   const dateOk = () => L.isDate(next.value) && next.value >= oldest;
@@ -456,7 +426,7 @@ function dueCards() {
 function payments() {
   const on = state.rules.filter(L.isActive).sort(byNext), off = state.rules.filter((r) => !L.isActive(r));
   const goes = on.filter((r) => !r.income), comes = on.filter((r) => r.income);
-  const sum = (list) => list.reduce((s, r) => s + r.amount, 0), kept = sum(goes.filter((r) => L.isSaving(r.category)));
+  const sum = (list) => list.reduce((s, r) => s + r.amount, 0), kept = sum(goes.filter((r) => L.saves(r)));
   return [
     h('div', { class: 'top' }, iconBtn('back', 'Back to home', () => go('home')), h('h1', {}, 'Monthly payments'), h('span', { class: 'icon' })),
     h('div', { class: 'card hero' }, h('span', { class: 'muted' }, 'Going out every month'), h('b', {}, cash(sum(goes))), kept > 0 && h('span', { class: 'muted' }, `${cash(kept)} of this is savings`),
@@ -518,7 +488,7 @@ function home() {
   const coming = state.rules.filter(L.isActive).sort(byNext);
   const recent = L.newestFirst(state.entries).slice(0, 5);
   const needsBackup = state.entries.length >= 10 && (!state.snoozeUntil || now >= state.snoozeUntil)
-    && (!state.lastBackup || L.daysBetween(state.lastBackup, now) > 8);
+    && (!state.lastBackup || L.daysBetween(state.lastBackup, now) > (auto.at ? 31 : 8));
   return [
     h('div', { class: 'top' }, h('div', {}, h('h1', {}, 'My Money'), h('span', { class: 'muted' }, L.fmtDate(now, { weekday: 'long', day: 'numeric', month: 'long' }))), iconBtn('gear', 'Settings', () => go('settings'))),
     h('div', { class: 'card hero' }, h('span', { class: 'muted' }, 'Money I have now'), h('b', {}, cash(have)),
@@ -527,22 +497,114 @@ function home() {
         h('p', { class: 'muted' }, `${cash(have + net)} when everyone has settled`)]),
     damaged && h('div', { class: 'card' }, h('h2', {}, 'Your saved data could not be read'),
       h('p', { class: 'muted' }, 'A copy of it is kept on this device. To continue, restore your latest backup file.'), btn('Open Settings', () => go('settings'), 'main')),
+    auto.problem && h('div', { class: 'card' }, h('h2', {}, 'Auto backup stopped'), h('p', { class: 'muted' }, auto.problem), backupFix()),
     updateReady && h('div', { class: 'card' }, h('h2', {}, 'A new version is ready'), btn('Update now', updateReady, 'main')),
     !state.openingSet && openingCard(),
-    section('Quick expense', null, null, h('div', { class: 'card quick-cats' }, L.topCategories(state, now, 7).map((c) => quickCat(c, () => quickAdd(c))), quickCat('Other type', () => entryForm(), false, '⋯'))),
+    section('Add expense', null, null, h('div', { class: 'card quick-cats' }, L.topCategories(state, now, 7).map((c) => quickCat(c, () => entryForm({ category: c }))), quickCat('Other type', () => entryForm(), '⋯'))),
     dueCards(),
     settleSoon.length > 0 && section('Time to settle', null, null, listCard(settleSoon.map(personItem))),
     needsBackup && h('div', { class: 'card' }, h('h2', {}, 'Time to back up'),
-      h('p', { class: 'muted' }, 'Your data is only on this phone. Save a copy somewhere else.'),
+      h('p', { class: 'muted' }, auto.at ? 'Auto backup is on this phone only. Once a month, send a copy to Google Drive too.' : 'Your data is only on this phone. Save a copy somewhere else.'),
       h('div', { class: 'row' }, btn('Later', () => save({ ...state, snoozeUntil: L.addDays(now, 3) })), btn('Back up now', backup, 'main'))),
     section('This month', 'Reports', () => go('reports'), flowCard(t, p?.expense ? 'Spending: ' + change(t.expense, p.expense, 'same days last month') : null)),
     state.limit && limitCard(t.expense, f),
+    savingsSection(),
     section('Forecast', f.known && 'See more', () => go('forecast'), forecastCard(f)),
     section('Monthly payments', state.rules.length ? 'See all' : 'Add', () => go('payments'), coming.length ? listCard(coming.slice(0, 3).map(ruleItem))
       : h('div', { class: 'card muted' }, 'Add your salary, chitty, SIP or EMI once, and it is tracked every month.')),
     section('Recent', recent.length > 0 && 'See all', () => go('history'), recent.length ? listCard(recent.map((e) => entryItem(e)))
       : h('div', { class: 'card empty' }, h('p', {}, 'Nothing here yet. Tap + to add your first expense, income or loan.'))),
   ];
+}
+
+// ---------- savings ----------
+function potItem(p) {
+  const sub = p.goal ? `${Math.floor((p.worth / p.goal) * 100)}% of ${cash(p.goal)}` : p.valued ? `Value on ${shortDate(p.valueOn)}` : p.last ? 'Last: ' + L.fmtDate(p.last) : 'Nothing put in yet';
+  return h('button', { class: 'item', type: 'button', onclick: () => go('pot/' + encodeURIComponent(p.name)) },
+    h('span', { class: 'emoji', 'aria-hidden': 'true' }, emojiFor(p.name)), h('span', { class: 'mid' }, h('span', {}, p.name), h('span', { class: 'muted' }, sub)),
+    h('span', { class: 'amt' }, cash(p.worth), p.gain ? h('small', { class: p.gain > 0 ? 'in' : '' }, cash(p.gain, { sign: true })) : null));
+}
+const potSums = (pots) => pots.reduce((t, p) => ({ worth: t.worth + p.worth, paid: t.paid + p.before + p.in, out: t.out + p.out, gain: t.gain + (p.gain ?? 0) }), { worth: 0, paid: 0, out: 0, gain: 0 });
+function savingsSection() {
+  const pots = L.savings(state).filter((p) => p.count || p.before || p.valued);
+  return section('Savings', pots.length ? 'See all' : 'Add', () => go('savings'), pots.length
+    ? h('div', { class: 'card list' }, h('div', { class: 'list-total' }, h('span', { class: 'muted' }, 'Saved in total'), h('b', {}, cash(potSums(pots).worth))), pots.slice(0, 3).map(potItem))
+    : h('div', { class: 'card muted' }, 'See the total of your chitty, SIP, gold or deposit, also what you saved before this app.'));
+}
+function savingsScreen() {
+  const pots = L.savings(state), t = potSums(pots), owed = L.owedTotals(L.people(state)), have = L.balance(state);
+  const sums = [['Money I have', have], ['Savings', t.worth], ['To get from people', owed.toMe], ['To give to people', -owed.byMe]];
+  return [
+    h('div', { class: 'top' }, iconBtn('back', 'Back to home', () => go('home')), h('h1', {}, 'Savings'), h('span', { class: 'icon' })),
+    h('div', { class: 'card hero' }, h('span', { class: 'muted' }, 'My savings now'), h('b', {}, cash(t.worth)),
+      split(...[['Put in', cash(t.paid)], ['Taken out', cash(t.out)], t.gain !== 0 && [t.gain > 0 ? 'Profit' : 'Loss', cash(Math.abs(t.gain))]].filter(Boolean))),
+    h('div', { class: 'row' }, btn('Put in', () => entryForm({ type: 'saving' }), 'main'), btn('Take out', () => entryForm({ type: 'unsaved' }))),
+    pots.length > 0 && section('Each one', null, null, listCard(pots.map(potItem))),
+    btn('+ New savings', () => potForm()),
+    section('All my money', null, null, h('div', { class: 'card' }, h('div', { class: 'lines sum' }, [...sums, ['Together', sums.reduce((s, [, v]) => s + v, 0)]].map(([n, v]) => h('div', {}, h('span', {}, n), h('b', {}, cash(v))))))),
+  ];
+}
+function potScreen(name) {
+  const p = L.savings(state).find((x) => x.name === name);
+  if (!p) return [h('div', { class: 'top' }, iconBtn('back', 'Back to savings', () => go('savings'))), h('div', { class: 'card empty' }, 'This is not on your savings list.')];
+  const rows = [p.before > 0 && ['Before this app', p.before], ['Put in', p.in], p.out > 0 && ['Taken out', -p.out], p.gain !== null && [p.gain < 0 ? 'Loss' : 'Profit', p.gain], ['Now', p.worth]].filter(Boolean);
+  let goal = null;
+  if (p.goal) {
+    const share = Math.min(100, Math.floor((p.worth / p.goal) * 100)), bar = h('div', { class: 'fill' });
+    bar.style.width = share + '%';
+    goal = h('div', { class: 'card limit' }, h('h2', {}, p.worth >= p.goal ? '🎉 Goal reached' : `${cash(p.goal - p.worth)} to go`),
+      h('div', { class: 'meter', role: 'meter', 'aria-label': 'Part of the goal saved', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': share }, bar), h('p', { class: 'muted' }, `${share}% of ${cash(p.goal)}`));
+  }
+  const list = L.newestFirst(state.entries).filter((e) => (e.type === 'saving' || e.type === 'unsaved') && e.category === name);
+  return [
+    h('div', { class: 'top' }, iconBtn('back', 'Back to savings', () => go('savings')), h('h1', {}, name), iconBtn('edit', 'Edit savings', () => potForm(p))),
+    h('div', { class: 'card hero' }, h('span', { class: 'muted' }, 'Worth now'), h('b', {}, cash(p.worth)), h('span', { class: 'muted' }, p.valued ? `From the value you typed on ${L.fmtDate(p.valueOn)}` : 'What you put in, less what you took out'),
+      h('button', { type: 'button', class: 'check', onclick: () => potForm(p) }, 'Update value or goal')),
+    h('div', { class: 'row' }, btn('Put in', () => entryForm({ type: 'saving', category: name }), 'main'), btn('Take out', () => entryForm({ type: 'unsaved', category: name }))),
+    goal, h('div', { class: 'card' }, h('div', { class: 'lines sum' }, rows.map(([n, v]) => h('div', {}, h('span', {}, n), h('b', {}, cash(v)))))),
+    section('Monthly', p.rules.length === 0 && 'Add', () => ruleForm(null, false, name), p.rules.length ? listCard(p.rules.map(ruleItem)) : h('div', { class: 'card muted' }, 'Pay the same every month? Add it once and it is counted by itself.')),
+    list.length > 0 && section('Entries', null, null, listCard(list.map((e) => entryItem(e)))),
+  ];
+}
+function potForm(p) {
+  const digits = L.digitsFor(state.currency), money = (v) => ({ inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: v ? L.amountText(v) : '' });
+  const name = h('input', { maxlength: 24, autocomplete: 'off', autocapitalize: 'words', placeholder: 'Like “Axis SIP”' });
+  const before = h('input', money(p?.before)), goal = h('input', money(p?.goal)), value = h('input', { ...money(0), placeholder: 'Not set', value: p?.valued ? L.amountText(p.worth) : '' });
+  const wasValue = value.value;
+  const error = h('p', { class: 'error', role: 'alert', hidden: true });
+  const fail = (text, el) => { error.textContent = text; error.hidden = false; el.focus(); };
+  function submit(ev) {
+    ev.preventDefault();
+    const n = p?.name ?? L.cleanName(name.value);
+    if (!n) return fail('Type a name.', name);
+    if (!p && [...Object.keys(EMOJI), ...Object.values(state.cats).flat()].some((c) => L.personKey(c) === L.personKey(n))) return fail(`“${n}” is already used. Choose another name.`, name);
+    const read = (el) => (el.value.trim() ? L.parseAmount(el.value, digits) : 0);
+    for (const el of [before, value, goal]) if (read(el) === null) return fail('Enter a number, like 5000.', el);
+    const kept = value.value === wasValue && p?.valued; // not touched: keep its date
+    const info = { name: n, before: read(before), goal: read(goal) || null, ...(kept ? { value: p.value, valueOn: p.valueOn, valueAt: p.valueAt }
+      : value.value.trim() ? { value: read(value), valueOn: today(), valueAt: Date.now() } : { value: null, valueOn: null, valueAt: 0 }) };
+    const own = !p ? { ...state.cats, saving: [...state.cats.saving, n] } : state.cats;
+    if (!save({ ...state, cats: own, savings: [...state.savings.filter((x) => x.name !== n), info] })) return;
+    dlg.close();
+    toast('Saved');
+    if (!p) go('pot/' + encodeURIComponent(n));
+  }
+  function remove() {
+    const old = state;
+    if (!save({ ...state, cats: { ...state.cats, saving: state.cats.saving.filter((c) => c !== p.name) }, savings: state.savings.filter((x) => x.name !== p.name) })) return;
+    dlg.close();
+    go('savings');
+    toast('Deleted', 'Undo', () => save(old));
+  }
+  const title = p ? p.name : 'New savings', unused = p && !p.count && !p.rules.length;
+  const dlg = openDialog(h('form', { onsubmit: submit, novalidate: true },
+    h('div', { class: 'top' }, h('h1', {}, title), iconBtn('close', 'Close', () => dlg.close())),
+    !p && h('label', { class: 'field' }, 'Name', name),
+    h('label', { class: 'field' }, 'Saved before this app', before), h('p', { class: 'muted' }, 'Your balance stays the same.'),
+    h('label', { class: 'field' }, 'Worth today (optional)', value), h('p', { class: 'muted' }, 'For SIP or gold: type the value your bank or fund app shows, to see profit or loss. Leave it empty for a chitty.'),
+    h('label', { class: 'field' }, 'Goal (optional)', goal), error,
+    h('div', { class: 'row actions' }, unused && btn('Delete', remove, 'bad'), h('button', { class: 'btn main', type: 'submit' }, 'Save'))), title);
+  if (!p) name.focus();
 }
 
 // ---------- forecast ----------
@@ -812,7 +874,7 @@ function reports() {
   };
 
   const opening = L.balance(state, L.addDays(r.from, -1)), closing = L.balance(state, r.to);
-  const due = L.owedTotals(L.people(state, r.to));
+  const due = L.owedTotals(L.people(state, r.to)), saved = potSums(L.savings(state, r.to)).worth;
   const ends = L.buckets([], r.from, r.to).map((b) => ({ name: b.kind === 'day' ? shortDate(b.end) : b.kind === 'year' ? bucketName(b) : L.fmtDate(b.end, b.kind === 'week' ? { day: 'numeric', month: 'short' } : { month: 'short' }), long: L.fmtDate(b.end), value: L.balance(state, b.end) }));
   let worth = null;
   if (ends.length > 1 && state.entries.length) {
@@ -837,7 +899,7 @@ function reports() {
     quickFacts(r),
     catCard('Where my money went', 'expense', 'c-spent'), charts, worth, catCard('Where my savings went', 'saving', 'c-saving'), catCard('Where my income came from', 'income', 'c-income'),
     h('div', { class: 'card' }, h('h2', {}, `My money on ${L.fmtDate(r.to)}`), h('div', { class: 'lines sum' },
-      [['Money I had', cash(closing)], ['To get from people', cash(due.toMe, { sign: true })], ['To give to people', cash(-due.byMe, { sign: true })], ['If all is settled', cash(closing + due.toMe - due.byMe)]]
+      [['Money I had', cash(closing)], ['To get from people', cash(due.toMe, { sign: true })], ['To give to people', cash(-due.byMe, { sign: true })], saved > 0 && ['Savings', cash(saved, { sign: true })], [saved > 0 ? 'All together' : 'If all is settled', cash(closing + due.toMe - due.byMe + saved)]].filter(Boolean)
         .map(([n, v]) => h('div', {}, h('span', {}, n), h('b', {}, v)))),
       h('p', { class: 'muted' }, `Lent and borrowed difference: ${cash(due.toMe - due.byMe, { sign: true })}`)),
     h('div', { class: 'card' }, h('h2', {}, 'Full report'),
@@ -871,6 +933,89 @@ async function backup() {
   // .txt because phones do not allow sharing .json files
   if (await giveFile(`my-money-backup-${today()}.txt`, 'text/plain', JSON.stringify(stamped)))
     if (save({ ...state, lastBackup: today(), snoozeUntil: null })) toast('Backup made. Keep the file somewhere safe.');
+}
+// Auto backup: I choose a folder once, then every change is also written there. Chrome keeps the permission.
+// One file for each day of the week and one for each month, so a mistake cannot spoil every copy.
+const AUTO = KEY + '-auto', canAuto = 'showDirectoryPicker' in window;
+const auto = { dir: null, at: null, problem: null, timer: 0, busy: false, again: false };
+const handles = (mode, fn) => new Promise((done, fail) => { // a folder permission can only be kept in IndexedDB
+  const open = indexedDB.open('my-money', 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('handles');
+  open.onerror = () => fail(open.error);
+  open.onsuccess = () => {
+    const t = open.result.transaction('handles', mode), q = fn(t.objectStore('handles'));
+    t.oncomplete = () => { open.result.close(); done(q.result); };
+    t.onerror = t.onabort = () => { open.result.close(); fail(t.error); };
+  };
+});
+function backupSoon() { if (auto.dir) { clearTimeout(auto.timer); auto.timer = setTimeout(writeBackup, 1500); } }
+async function writeBackup() {
+  clearTimeout(auto.timer);
+  auto.timer = 0;
+  if (!auto.dir || damaged || !state.entries.length) return; // never put an empty list over a good copy
+  if (auto.busy) { auto.again = true; return; }
+  auto.busy = true;
+  const before = auto.problem;
+  try {
+    if (await auto.dir.queryPermission({ mode: 'readwrite' }) !== 'granted') throw new DOMException('', 'NotAllowedError');
+    const now = new Date(), text = JSON.stringify({ ...state, lastBackup: today() }), size = new Blob([text]).size;
+    for (const part of [`${now.getDay() || 7}-${now.toLocaleDateString('en-GB', { weekday: 'short' })}`, today().slice(0, 7)]) {
+      const file = await auto.dir.getFileHandle(`my-money-auto-${part}.txt`, { create: true });
+      const w = await file.createWritable();
+      await w.write(text);
+      await w.close();
+      if ((await file.getFile()).size !== size) throw new Error('not complete');
+    }
+    auto.at = Date.now();
+    auto.problem = null;
+    try { localStorage.setItem(AUTO, String(auto.at)); } catch {}
+  } catch (e) {
+    auto.problem = e.name === 'NotAllowedError' ? 'Chrome needs your permission again.' : e.name === 'NotFoundError' ? 'The backup folder is gone. Choose a folder again.' : 'The copy could not be written. Choose a folder again.';
+    auto.lost = e.name !== 'NotAllowedError';
+  }
+  auto.busy = false;
+  if (auto.problem !== before || location.hash === '#settings') render();
+  if (auto.again) { auto.again = false; await writeBackup(); }
+}
+async function chooseFolder() {
+  let dir;
+  try { dir = await showDirectoryPicker({ id: 'my-money', mode: 'readwrite', startIn: 'documents' }); } catch (e) { return e.name !== 'AbortError' && toast('That folder cannot be used. Make a new folder inside Documents.'); }
+  try { await handles('readwrite', (st) => st.put(dir, 'folder')); } catch { return toast('Could not remember the folder.'); }
+  auto.dir = dir;
+  auto.problem = null;
+  await writeBackup();
+  render();
+  toast(auto.problem ?? (auto.at ? 'Auto backup is on. First copy made.' : 'Auto backup is on. It starts with your first entry.'));
+}
+async function allowAgain() {
+  try { await auto.dir.requestPermission({ mode: 'readwrite' }); } catch {}
+  await writeBackup();
+  if (!auto.problem) toast('Auto backup works again.');
+}
+async function stopAuto() {
+  try { await handles('readwrite', (st) => st.delete('folder')); localStorage.removeItem(AUTO); } catch { return toast('Could not turn it off.'); }
+  Object.assign(auto, { dir: null, at: null, problem: null });
+  render();
+  toast('Auto backup is off. The files stay in the folder.');
+}
+const backupFix = () => (auto.lost ? btn('Choose a folder', chooseFolder, 'main') : btn('Allow', allowAgain, 'main'));
+async function startAuto() {
+  if (!canAuto) return;
+  try { auto.dir = await handles('readonly', (st) => st.get('folder')) ?? null; } catch {}
+  if (!auto.dir) return;
+  auto.at = Number(localStorage.getItem(AUTO)) || null;
+  render();
+  await writeBackup();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && auto.timer) writeBackup(); });
+function autoCard() {
+  const on = auto.dir !== null;
+  return h('div', { class: 'card' }, h('h2', {}, 'Auto backup'),
+    h('p', { class: 'muted' }, !canAuto ? 'This browser cannot do it. Update Chrome, then look here again.' : !on ? 'Choose a folder once. After that, the app saves a copy there by itself after every change.'
+      : auto.problem ?? `On, in the folder “${auto.dir.name}”. ${auto.at ? `Last copy: ${new Date(auto.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. ` : ''}It keeps the last 7 days and one copy a month.`),
+    canAuto && !on && btn('Turn on', chooseFolder, 'main'), on && auto.problem && backupFix(),
+    on && h('div', { class: 'row' }, btn('Change folder', chooseFolder), btn('Turn off', stopAuto)),
+    canAuto && h('p', { class: 'muted' }, 'If the phone is lost, these copies are lost too. Once a month, also use “Back up now” and send it to Google Drive.'));
 }
 async function restore(ev) {
   const file = ev.target.files[0];
@@ -907,7 +1052,7 @@ function settings() {
   };
   const removeCat = (type, c) => { if (save({ ...state, cats: { ...state.cats, [type]: state.cats[type].filter((x) => x !== c) } }))
     toast('Removed. Old entries keep it.', 'Undo', () => save({ ...state, cats: { ...state.cats, [type]: [...state.cats[type], c] } })); };
-  const mine = ['expense', 'income'].flatMap((type) => state.cats[type].map((c) =>
+  const mine = ['expense', 'income', 'saving'].flatMap((type) => state.cats[type].map((c) =>
     h('button', { type: 'button', class: 'chip', 'aria-label': `Remove category ${c}`, onclick: () => removeCat(type, c) }, `${c} ✕`)));
   const pick = h('input', { type: 'file', accept: '.txt,.json,text/plain,application/json', hidden: true, onchange: restore });
   return [
@@ -915,15 +1060,16 @@ function settings() {
     installPrompt && h('div', { class: 'card' }, h('h2', {}, 'Install on this device'), btn('Install app', () => installPrompt.prompt(), 'main')),
     h('div', { class: 'card' }, h('h2', {}, 'Backup'),
       h('p', { class: 'muted' }, (state.lastBackup ? `Last backup: ${L.fmtDate(state.lastBackup)}. ` : 'No backup yet. ') + 'The file is not locked, so keep it private.'),
-      btn('Back up now', backup, 'main'), btn('Restore from a file', () => pick.click()), pick,
+      btn('Back up now', backup), btn('Restore from a file', () => pick.click()), pick,
       btn('All entries as Excel file (CSV)', () => giveFile(`my-money-${today()}.csv`, 'text/csv', L.toCSV(state)))),
+    autoCard(),
     /Android/.test(navigator.userAgent) && h('div', { class: 'card' }, h('h2', {}, 'Home screen widget'),
       h('p', { class: 'muted' }, 'Save an expense on the home screen, without opening My Money. Tap Open on the widget to bring the new entries in here.'),
       h('a', { class: 'btn', href: 'widget/my-money-widget.apk', download: 'my-money-widget.apk' }, 'Download the widget')),
     h('div', { class: 'card' }, h('h2', {}, 'Spending limit'),
       h('label', { class: 'field' }, 'Most I want to spend in a month', limit), h('p', { class: 'muted' }, 'Savings and lent money do not count.'), btn('Save limit', saveLimit)),
     h('div', { class: 'card' }, h('h2', {}, 'My categories'),
-      h('p', { class: 'muted' }, mine.length ? 'Tap one to remove it from the list.' : 'When you add an expense or income, tap “+ New” to make your own.'), mine.length > 0 && h('div', { class: 'chips' }, mine)),
+      h('p', { class: 'muted' }, mine.length ? 'Tap one to remove it from the list.' : 'When you add an entry, tap “+ New” to make your own.'), mine.length > 0 && h('div', { class: 'chips' }, mine)),
     h('div', { class: 'card' }, h('h2', {}, 'Money'),
       h('label', { class: 'field' }, 'Currency', cur), h('p', { class: 'muted' }, 'This changes the symbol only. Amounts are not converted.'),
       h('label', { class: 'field' }, 'Starting amount', open), h('p', { class: 'muted' }, 'What you had before the first entry.'), btn('Save starting amount', saveOpening)),
@@ -938,18 +1084,18 @@ function settings() {
 
 // ---------- navigation ----------
 const TABS = [['home', 'Home'], ['people', 'People'], ['add', 'Add'], ['history', 'History'], ['reports', 'Reports']];
-const SCREENS = { home, people: peopleScreen, history: historyScreen, reports, settings, payments, forecast: forecastScreen };
+const SCREENS = { home, savings: savingsScreen, people: peopleScreen, history: historyScreen, reports, settings, payments, forecast: forecastScreen };
 let shown = null, updateReady = null;
 function render() {
   hideTip();
   const route = location.hash.slice(1) || 'home', [name, arg] = route.split('/');
   let view;
-  if (name === 'person') { let key = ''; try { key = decodeURIComponent(arg ?? ''); } catch {} view = personScreen(key); }
+  if (name === 'person' || name === 'pot') { let key = ''; try { key = decodeURIComponent(arg ?? ''); } catch {} view = (name === 'pot' ? potScreen : personScreen)(key); }
   else view = (SCREENS[name] ?? home)();
   document.getElementById('view').replaceChildren(...view.flat().filter(Boolean));
-  const tab = { person: 'people', settings: 'home', payments: 'home', forecast: 'home' }[name] ?? (SCREENS[name] ? name : 'home');
+  const tab = { person: 'people', settings: 'home', payments: 'home', forecast: 'home', savings: 'home', pot: 'home' }[name] ?? (SCREENS[name] ? name : 'home');
   document.getElementById('nav').replaceChildren(h('div', {}, TABS.map(([id, label]) => id === 'add'
-    ? h('button', { class: 'add', type: 'button', 'aria-label': 'Add entry', onclick: () => quickAdd() }, h('span', {}, icon('add')))
+    ? h('button', { class: 'add', type: 'button', 'aria-label': 'Add entry', onclick: () => entryForm() }, h('span', {}, icon('add')))
     : h('button', { type: 'button', 'aria-current': id === tab && 'page', onclick: () => go(id) }, h('span', {}, icon(id)), label))));
   if (shown !== route) scrollTo(0, 0);
   shown = route;
@@ -974,10 +1120,9 @@ function openLink() {
   const q = new URLSearchParams(location.search), type = q.get('add'), cat = q.get('cat');
   if (!type) return;
   history.replaceState(null, '', location.pathname + location.hash); // so a refresh does not open it again
-  const amount = q.get('amount'); // from "Other date or a note" on the widget
-  if (amount !== null && (type === 'expense' || type === 'income')) entryForm({ type, amount: L.parseAmount(amount) ? amount : '', category: [...Object.keys(CATEGORIES[type]), ...state.cats[type]].includes(cat) ? cat : null });
-  else if (type === 'expense') quickAdd([...Object.keys(EXPENSE), ...state.cats.expense].includes(cat) ? cat : null);
-  else if (['income', 'saving', 'lent', 'borrowed'].includes(type)) entryForm({ type });
+  if (!['expense', 'income', 'saving', 'lent', 'borrowed'].includes(type)) return;
+  const amount = q.get('amount') ?? '', names = CATEGORIES[type] ? [...Object.keys(CATEGORIES[type]), ...state.cats[type]] : [];
+  entryForm({ type, amount: L.parseAmount(amount) ? amount : '', category: names.includes(cat) ? cat : null });
 }
 addEventListener('hashchange', () => { if (location.hash.startsWith('#in=')) takeWidget(); else render(); });
 let openedOn = today();
@@ -987,5 +1132,6 @@ document.addEventListener('visibilitychange', () => { // the app may stay open p
 render();
 catchUp();
 takeWidget().then(openLink);
+startAuto();
 navigator.storage?.persist?.(); // ask the browser not to clear the data by itself
 watchUpdates();
