@@ -559,7 +559,9 @@ function savingsScreen() {
       split(...[['Put in', cash(t.paid)], ['Taken out', cash(t.out)], t.gain !== 0 && [t.gain > 0 ? 'Profit' : 'Loss', cash(Math.abs(t.gain))]].filter(Boolean))),
     h('div', { class: 'row' }, btn('Put in', () => entryForm({ type: 'saving' }), 'main'), btn('Take out', () => entryForm({ type: 'unsaved' }))),
     pots.length > 0 && section('Each one', null, null, listCard(pots.map(potItem))),
-    btn('+ New savings', () => potForm()),
+    section('Already saving in', null, null, h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Tap one to add what you saved before this app.'),
+      h('div', { class: 'chips' }, Object.keys(SAVING).filter((c) => !pots.some((p) => p.name === c)).map((c) => h('button', { type: 'button', class: 'chip', onclick: () => potForm(null, c) }, `${emojiFor(c)} ${c}`)),
+        h('button', { type: 'button', class: 'chip', onclick: () => potForm() }, '+ New savings')))),
     section('All my money', null, null, h('div', { class: 'card' }, h('div', { class: 'lines sum' }, [...sums, ['Together', sums.reduce((s, [, v]) => s + v, 0)]].map(([n, v]) => h('div', {}, h('span', {}, n), h('b', {}, cash(v))))))),
   ];
 }
@@ -585,7 +587,8 @@ function potScreen(name) {
     list.length > 0 && section('Entries', null, null, listCard(list.map((e) => entryItem(e)))),
   ];
 }
-function potForm(p) {
+// p: one that is in the list. first: Chitty, SIP... not used yet
+function potForm(p, first) {
   const digits = L.digitsFor(state.currency), money = (v) => ({ inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: v ? L.amountText(v) : '' });
   const name = h('input', { maxlength: 24, autocomplete: 'off', autocapitalize: 'words', placeholder: 'Like “Axis SIP”' });
   const before = h('input', money(p?.before)), goal = h('input', money(p?.goal)), value = h('input', { ...money(0), placeholder: 'Not set', value: p?.valued ? L.amountText(p.worth) : '' });
@@ -594,15 +597,16 @@ function potForm(p) {
   const fail = (text, el) => { error.textContent = text; error.hidden = false; el.focus(); };
   function submit(ev) {
     ev.preventDefault();
-    const n = p?.name ?? L.cleanName(name.value);
+    let n = p?.name ?? first ?? L.cleanName(name.value);
+    if (!p) n = Object.keys(SAVING).find((c) => L.personKey(c) === L.personKey(n) && !L.savings(state).some((x) => x.name === c)) ?? n; // "sip" typed by hand
     if (!n) return fail('Type a name.', name);
-    if (!p && [...Object.keys(EMOJI), ...Object.values(state.cats).flat()].some((c) => L.personKey(c) === L.personKey(n))) return fail(`“${n}” is already used. Choose another name.`, name);
+    if (!p && !(SAVING[n] && !L.savings(state).some((x) => x.name === n)) && [...Object.keys(EMOJI), ...Object.values(state.cats).flat()].some((c) => L.personKey(c) === L.personKey(n))) return fail(`“${n}” is already used. Open it in the list, or choose another name.`, name);
     const read = (el) => (el.value.trim() ? L.parseAmount(el.value, digits) : 0);
     for (const el of [before, value, goal]) if (read(el) === null) return fail('Enter a number, like 5000.', el);
     const kept = value.value === wasValue && p?.valued; // not touched: keep its date
     const info = { name: n, before: read(before), goal: read(goal) || null, ...(kept ? { value: p.value, valueOn: p.valueOn, valueAt: p.valueAt }
       : value.value.trim() ? { value: read(value), valueOn: today(), valueAt: Date.now() } : { value: null, valueOn: null, valueAt: 0 }) };
-    const own = !p ? { ...state.cats, saving: [...state.cats.saving, n] } : state.cats;
+    const own = !p && !SAVING[n] ? { ...state.cats, saving: [...state.cats.saving, n] } : state.cats;
     if (!save({ ...state, cats: own, savings: [...state.savings.filter((x) => x.name !== n), info] })) return;
     dlg.close();
     toast('Saved');
@@ -615,15 +619,15 @@ function potForm(p) {
     go('savings');
     toast('Deleted', 'Undo', () => save(old));
   }
-  const title = p ? p.name : 'New savings', unused = p && !p.count && !p.rules.length;
+  const title = p?.name ?? first ?? 'New savings', unused = p && !p.count && !p.rules.length;
   const dlg = openDialog(h('form', { onsubmit: submit, novalidate: true },
     h('div', { class: 'top' }, h('h1', {}, title), iconBtn('close', 'Close', () => dlg.close())),
-    !p && h('label', { class: 'field' }, 'Name', name),
+    !p && !first && h('label', { class: 'field' }, 'Name', name),
     h('label', { class: 'field' }, 'Saved before this app', before), h('p', { class: 'muted' }, 'Your balance stays the same.'),
     h('label', { class: 'field' }, 'Worth today (optional)', value), h('p', { class: 'muted' }, 'For SIP or gold: type the value your bank or fund app shows, to see profit or loss. Leave it empty for a chitty.'),
     h('label', { class: 'field' }, 'Goal (optional)', goal), error,
     h('div', { class: 'row actions' }, unused && btn('Delete', remove, 'bad'), h('button', { class: 'btn main', type: 'submit' }, 'Save'))), title);
-  if (!p) name.focus();
+  if (!p) (first ? before : name).focus();
 }
 
 // ---------- forecast ----------

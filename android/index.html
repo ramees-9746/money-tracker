@@ -12,12 +12,12 @@ a { display: block; margin: 24px 0; padding: 16px; border-radius: 16px; backgrou
 </head>
 <body>
 <h1>My Money for Android</h1>
-<p id="state">The newest version is 3.</p>
-<a href="my-money.apk" download>Download version 3</a>
+<p id="state">The newest version is 4.</p>
+<a href="my-money.apk" download>Download version 4</a>
 <p>Open the downloaded file and tap <b>Update</b> or <b>Install</b>. Your data stays.</p>
 <script>
 const have = Number(new URLSearchParams(location.search).get('have'));
-if (have) document.getElementById('state').textContent = have >= 3 ? 'You have the newest version.' : 'You have version ' + have + '. Version 3 is ready.';
+if (have) document.getElementById('state').textContent = have >= 4 ? 'You have the newest version.' : 'You have version ' + have + '. Version 4 is ready.';
 </script>
 </body>
 </html>
