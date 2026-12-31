@@ -76,6 +76,11 @@ Home > Savings shows the total of each one. **+ New savings** makes your own, li
 - **Worth today**: for SIP or gold, type the value your fund app shows. Later payments are added on top, and the profit or loss is shown.
 - **Goal**: shows how much is left to save.
 
+## Share for AI
+
+Reports > **Share for AI** makes one text with a question, totals, savings, monthly payments, loans and entries, and opens the share list.
+Names of people can be switched off, and notes are off at first. The app itself sends nothing: the data goes only to the app you choose.
+
 ## Backup
 
 **Auto backup** (Settings, needs a current Chrome): choose a folder once, then a copy is written there after every change.

@@ -2,8 +2,8 @@
 <!-- The package keeps its first name, so this app installs over the old widget app and the widget stays in place. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.mymoney.widget"
-    android:versionCode="5"
-    android:versionName="3.2">
+    android:versionCode="6"
+    android:versionName="3.3">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
     <!-- No INTERNET permission: the app cannot send anything anywhere. -->

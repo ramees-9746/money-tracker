@@ -793,9 +793,51 @@ function personScreen(id) {
 // Opens the phone's share menu. Nothing is sent until I choose an app and press send there.
 async function remind(p) {
   const text = `Hi ${p.name}, a small reminder about the ${cash(p.owes)} you borrowed from me${p.due ? `, due on ${L.fmtDate(p.due)}` : ''}. Thank you!`;
+  shareText(text, 'Reminder copied. Paste it in a message.');
+}
+async function shareText(text, copied) {
   if (phone) return phone.shareText(text);
   if (navigator.share) try { return await navigator.share({ text }); } catch (e) { if (e.name === 'AbortError') return; }
-  try { await navigator.clipboard.writeText(text); toast('Reminder copied. Paste it in a message.'); } catch { toast('Could not share the reminder.'); }
+  try { await navigator.clipboard.writeText(text); toast(copied); } catch { toast('Could not share it.'); }
+}
+
+// ---------- share for AI ----------
+const QUESTIONS = {
+  'Spend less': 'Where do I spend the most, and what is going up? Tell me 3 things I can reduce, and by how much.',
+  'Make a budget': 'Suggest a simple monthly budget for me, with an amount for each category.',
+  'Savings and loans': 'Look at my savings, monthly payments and loans. What should I do first, and why?',
+  'Find mistakes': 'Check my entries. Is there anything strange, like the same entry twice, a very high amount, or something I may have forgotten?',
+};
+function aiForm() {
+  const d = { period: 'm3', topic: 'Spend less' };
+  const box = h('textarea', { rows: 4, maxlength: 1000, 'aria-label': 'Question', oninput: () => { d.topic = null; update(); } });
+  const periods = h('div', { class: 'chips', role: 'group', 'aria-label': 'Period' }), topics = h('div', { class: 'chips', role: 'group', 'aria-label': 'Question ideas' });
+  const names = h('input', { type: 'checkbox', role: 'switch', checked: true }), notes = h('input', { type: 'checkbox', role: 'switch' });
+  const info = h('p', { class: 'muted', 'aria-live': 'polite' }), error = h('p', { class: 'error', role: 'alert', hidden: true }, 'Type a question.');
+  const range = () => L.periodRange(d.period, today(), state.entries);
+  const chip = (label, on, fn) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(on), onclick: fn }, label);
+  function update() {
+    error.hidden = true;
+    periods.replaceChildren(...['month', 'last', 'm3', 'm6', 'year', 'all'].map((k) => chip(SHORT_PERIODS[k], k === d.period, () => { d.period = k; update(); })));
+    topics.replaceChildren(...Object.keys(QUESTIONS).map((k) => chip(k, k === d.topic, () => { d.topic = k; box.value = QUESTIONS[k]; update(); })));
+    const { from, to } = range(), n = state.entries.filter((e) => L.inRange(e, from, to)).length;
+    info.textContent = `${L.fmtDate(from)} – ${L.fmtDate(to)}: ${n > L.AI_ENTRIES ? `the newest ${L.AI_ENTRIES} of ${n}` : n} entries, with totals, savings, monthly payments and loans.`;
+  }
+  const dlg = openDialog(h('form', { novalidate: true, onsubmit: (ev) => {
+    ev.preventDefault();
+    const question = box.value.trim();
+    if (!question) { error.hidden = false; return box.focus(); }
+    const { from, to } = range();
+    dlg.close();
+    shareText(L.aiText(state, { from, to, question, names: names.checked, notes: notes.checked }), 'Copied. Paste it in ChatGPT.');
+  } }, h('div', { class: 'top' }, h('h1', {}, 'Share for AI'), iconBtn('close', 'Close', () => dlg.close())),
+  h('div', { class: 'field' }, h('span', {}, 'What do you want to know?'), topics, box),
+  h('div', { class: 'field' }, h('span', {}, 'Period'), periods), info,
+  h('label', { class: 'switch' }, h('span', {}, 'Names of people'), names), h('label', { class: 'switch' }, h('span', {}, 'Notes', h('small', {}, 'What you typed in the entries')), notes),
+  h('p', { class: 'muted' }, 'The app you choose gets this data. Choose ChatGPT in the list, or Copy and paste it there. AI can make mistakes, so check its numbers in Reports.'), error,
+  h('div', { class: 'row actions' }, h('button', { class: 'btn main', type: 'submit' }, 'Share'))), 'Share for AI');
+  box.value = QUESTIONS[d.topic];
+  update();
 }
 
 const hist = { month: null, type: '', q: '' };
@@ -962,6 +1004,7 @@ function reports() {
       [['Money I had', cash(closing)], ['To get from people', cash(due.toMe, { sign: true })], ['To give to people', cash(-due.byMe, { sign: true })], saved > 0 && ['Savings', cash(saved, { sign: true })], [saved > 0 ? 'All together' : 'If all is settled', cash(closing + due.toMe - due.byMe + saved)]].filter(Boolean)
         .map(([n, v]) => h('div', {}, h('span', {}, n), h('b', {}, v)))),
       h('p', { class: 'muted' }, `Lent and borrowed difference: ${cash(due.toMe - due.byMe, { sign: true })}`)),
+    state.entries.length > 0 && h('div', { class: 'card no-print' }, h('h2', {}, 'Ask ChatGPT about my money'), h('p', { class: 'muted' }, 'Makes a text with your question and your numbers.'), btn('Share for AI', aiForm, 'main')),
     h('div', { class: 'card' }, h('h2', {}, 'Full report'),
       table(['Item', 'Amount'], [['Balance at start', cash(opening)], line('Income', 'income'), line('Spent', 'expense'), line('Put in savings', 'saving'),
         line('Taken from savings', 'unsaved'), line('Lent', 'lent'),

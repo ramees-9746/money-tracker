@@ -268,3 +268,17 @@ test('progress of an EMI, with payments made before this app', () => {
   assert.equal(L.readBackup(JSON.stringify(s)).rules[0].before, 2);
   s.rules = [{ ...r, before: -1 }]; assert.equal('before' in L.readBackup(JSON.stringify(s)).rules[0], false);
 });
+
+test('text for AI: right numbers, names and notes only when allowed', () => {
+  const s = st([e('expense', 120.5, '2026-12-05', { note: 'secret | note\nline' }), e('expense', 80, '2026-12-06'), e('expense', 50, '2026-11-30', { category: 'Fuel' }), e('expense', 999, '2026-01-01'), e('income', 5000, '2026-12-01', { category: 'Salary' }), e('lent', 300, '2026-12-02')], 1000);
+  s.people[0].phone = '98765'; s.savings = [{ name: 'SIP', before: 6000_000, value: null, valueOn: null, valueAt: 0, goal: null }];
+  s.rules = [{ id: 'b', name: 'Bike loan', category: 'EMI', amount: 3500_000, day: 7, next: '2027-01-07', left: 9, ask: false, paused: false, income: false }];
+  const o = { from: '2026-11-01', to: '2026-12-31', question: 'Why?' }, a = L.aiText(s, o);
+  assert.ok(a.startsWith('Why?\n'));
+  for (const x of ['Expense | 250.5', 'Income | 5000', 'Money I have | 4450.5', 'Savings | 6000', '2026-11 | Fuel | 50\n2026-12 | Food | 200.5', 'SIP | 6000 | 0 | 6000 | -', 'Bike loan | Payment | EMI | 3500 | 9', 'Arun | owes me 300', '2026-12-02 | Lent | Arun | 300', '2026-12-05 | Expense | Food | 120.5']) assert.ok(a.includes(x), x);
+  assert.doesNotMatch(a, /secret|98765|2026-01-01/);
+  const b = L.aiText(s, { ...o, names: false, notes: true });
+  assert.doesNotMatch(b, /Arun/); assert.match(b, /Lent \| Person 1 \| - \| 300/); assert.match(b, /Food \| secret \/ note line \| 120.5/);
+  const many = st(Array.from({ length: 450 }, () => e('expense', 1, '2026-12-05')));
+  const c = L.aiText(many, o); assert.match(c, /only the newest 400 of 450/); assert.match(c, /Expense \| 450\n/); assert.equal(c.split('\n').filter((x) => x === '2026-12-05 | Expense | Food | 1').length, 400);
+});

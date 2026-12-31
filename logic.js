@@ -439,3 +439,26 @@ export function toCSV(state, from = '0000-01-01', to = '9999-12-31') {
       .concat(String(TYPES[e.type].cash * e.amount / UNIT)).join(','));
   return '\ufeff' + ['Date,Type,Category,Person,Note,Amount (' + state.currency + ')', ...rows].join('\r\n');
 }
+
+// ---------- a text for ChatGPT or another AI ----------
+export const AI_ENTRIES = 400; // more would be too long for one message
+export function aiText(state, { from, to, question, names = true, notes = false }) {
+  const num = (v) => String(v / UNIT), one = (s) => cleanName(s).replaceAll('|', '/');
+  const list = newestFirst(state.entries).filter((e) => inRange(e, from, to)), t = totals(state.entries, from, to), folk = people(state), owed = owedTotals(folk), pots = savings(state);
+  const who = new Map(folk.map((p, i) => [p.id, names ? one(p.name) : `Person ${i + 1}`]));
+  const months = new Map();
+  for (const e of list) if (e.type === 'expense') { const k = e.date.slice(0, 7) + ' | ' + one(e.category); months.set(k, (months.get(k) ?? 0) + e.amount); }
+  const part = (title, head, rows) => (rows.length ? ['', title, head, ...rows] : []);
+  const shown = list.slice(0, AI_ENTRIES);
+  return [question, '', 'Answer in simple English and show your calculations. Use only the numbers below, and say so if something is missing.', '',
+    `My money data from ${from} to ${to}. Currency: ${state.currency}. Savings, lent and borrowed money are not spending or income.`,
+    ...part('TOTALS IN THIS PERIOD', 'Type | Amount', Object.keys(TYPES).filter((k) => t[k]).map((k) => `${TYPES[k].label} | ${num(t[k])}`)),
+    ...part('NOW', 'What | Amount', [['Money I have', balance(state)], ['Savings', pots.reduce((s, p) => s + p.worth, 0)], ['Others owe me', owed.toMe], ['I owe others', owed.byMe], ...(state.limit ? [['My monthly spending limit', state.limit]] : [])].map(([n, v]) => `${n} | ${num(v)}`)),
+    ...part('SPENDING BY MONTH', 'Month | Category | Amount', [...months].sort(([a, x], [b, y]) => a.slice(0, 7).localeCompare(b.slice(0, 7)) || y - x).map(([k, v]) => `${k} | ${num(v)}`)),
+    ...part('SAVINGS', 'Name | Put in | Taken out | Worth now | Goal', pots.filter((p) => p.count || p.before || p.valued).map((p) => [one(p.name), num(p.before + p.in), num(p.out), num(p.worth), p.goal ? num(p.goal) : '-'].join(' | '))),
+    ...part('EVERY MONTH', 'Name | Kind | Category | Amount | Payments left', state.rules.filter(isActive).map((r) => [one(r.name), r.income ? 'Income' : saves(r) ? 'Savings' : 'Payment', one(r.category), num(r.amount), r.left ?? 'no end'].join(' | '))),
+    ...part('PEOPLE', 'Who | Amount', folk.filter((p) => p.owes).map((p) => `${who.get(p.id)} | ${p.owes > 0 ? 'owes me' : 'I owe'} ${num(Math.abs(p.owes))}`)),
+    ...part(shown.length < list.length ? `ENTRIES (only the newest ${shown.length} of ${list.length}; the totals above count all)` : 'ENTRIES', `Date | Type | Category or person${notes ? ' | Note' : ''} | Amount`,
+      shown.map((e) => [e.date, TYPES[e.type].label + (e.old ? ' (old loan)' : ''), needsPerson(e.type) ? who.get(e.personId) ?? 'Unknown' : one(e.category), ...(notes ? [one(e.note) || '-'] : []), num(e.amount)].join(' | '))),
+  ].join('\n');
+}
